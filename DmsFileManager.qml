@@ -174,7 +174,10 @@ DesktopPluginComponent {
         interval: 6000
         repeat: true
         running: true
-        onTriggered: { lsblkProc.running = true; }
+        onTriggered: {
+            lsblkProc.running = true;
+            if (!gvfsMountProc.running) gvfsMountProc.running = true;
+        }
     }
 
     // Model arrays that auto-rebuild when translations change (non-readonly so i18n()
@@ -1447,8 +1450,11 @@ DesktopPluginComponent {
     Component.onCompleted: {
         buildFolderDropdownModel();
         _applyPluginLanguage(pluginLanguage);
-        // Kick off initial lsblk scan
-        Qt.callLater(function() { lsblkProc.running = true; });
+        // Kick off initial lsblk scan and gvfs mount scan
+        Qt.callLater(function() {
+            lsblkProc.running = true;
+            if (!gvfsMountProc.running) gvfsMountProc.running = true;
+        });
     }
 
     ListModel {
@@ -1980,8 +1986,9 @@ DesktopPluginComponent {
         // Mounted drives — show all mounted partitions directly in the dropdown
         var _curPath = root.customFolderPath;
         root._isOnDrive = false;
-        for (var _di = 0; _di < root._driveEntries.length; _di++) {
-            var _de = root._driveEntries[_di];
+        var _allDrives = root._mergedDriveEntries();
+        for (var _di = 0; _di < _allDrives.length; _di++) {
+            var _de = _allDrives[_di];
             if (_de.mounted && _de.path && _de.path !== "") {
                 // Check if current folder is inside this drive (for highlighting)
                 if (!root._isOnDrive && _curPath && (_curPath === _de.path || _curPath.startsWith(_de.path + "/")))
@@ -1992,7 +1999,9 @@ DesktopPluginComponent {
                     path: _de.path,
                     icon: _de.icon || "hard_drive",
                     mounted: true,
-                    device: _de.device || ""
+                    device: _de.device || "",
+                    // gvfs mounts (phones, cameras) have no udisks device to eject
+                    isGvfs: _de.fstype === "gvfs"
                 });
             }
         }
@@ -4702,7 +4711,7 @@ DesktopPluginComponent {
                                 color: root.folderColor
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.right: parent.right
-                                visible: dropdownItemArea.containsMouse && modelData.value === "drive" && modelData.mounted
+                                visible: dropdownItemArea.containsMouse && modelData.value === "drive" && modelData.mounted && !modelData.isGvfs
                             }
 
                         }
@@ -4716,7 +4725,7 @@ DesktopPluginComponent {
 
                             onClicked: mouse => {
                                 // Eject button on mounted drives
-                                if (modelData.value === "drive" && modelData.mounted && mouse.x > parent.width - 25) {
+                                if (modelData.value === "drive" && modelData.mounted && !modelData.isGvfs && mouse.x > parent.width - 25) {
                                     unmountProc.command = ["udisksctl", "unmount", "-b", modelData.device];
                                     unmountProc.pendingDevice = modelData.device;
                                     unmountProc.running = true;
@@ -4747,6 +4756,10 @@ DesktopPluginComponent {
                                         folderDropdown.close();
                                     }
                                 } else if (modelData.value === "drives") {
+                                    // Refresh immediately on open so a device
+                                    // plugged in a second ago shows up.
+                                    lsblkProc.running = true;
+                                    if (!gvfsMountProc.running) gvfsMountProc.running = true;
                                     root._rebuildDriveList();
                                     // Anchor the popup beside the "Drives" row instead of the top
                                     var mapped = dropdownEntryRow.mapToItem(folderDropdownContent, 0, 0);
@@ -4930,6 +4943,22 @@ DesktopPluginComponent {
         modal: false
         dim: false
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        // Keep the list live while it is open: a phone or USB stick plugged in
+        // (or unplugged) updates within one poll interval.
+        onOpened: {
+            lsblkProc.running = true;
+            if (!gvfsMountProc.running) gvfsMountProc.running = true;
+        }
+        Timer {
+            interval: 2000
+            repeat: true
+            running: driveListPopup.opened
+            onTriggered: {
+                lsblkProc.running = true;
+                if (!gvfsMountProc.running) gvfsMountProc.running = true;
+            }
+        }
 
         background: Rectangle {
             // Color follows the Popup Color setting (empty = theme default)
@@ -5422,12 +5451,20 @@ DesktopPluginComponent {
 
     // Drive list for picker Mounts popup
     property var _driveEntries: []
+    // Non-block-device mounts (MTP phones, cameras, network shares) live under
+    // gvfs and are invisible to lsblk — collected separately by gvfsMountProc.
+    property var _gvfsEntries: []
     property var driveListModel: []
+
+    function _mergedDriveEntries() {
+        return root._driveEntries.concat(root._gvfsEntries);
+    }
 
     function _rebuildDriveList() {
         var list = [];
-        for (var i = 0; i < root._driveEntries.length; i++) {
-            var de = root._driveEntries[i];
+        var merged = root._mergedDriveEntries();
+        for (var i = 0; i < merged.length; i++) {
+            var de = merged[i];
             if (de.label === "Windows") continue;
             list.push({
                 label: de.label,
@@ -5461,6 +5498,113 @@ DesktopPluginComponent {
             root._rebuildDriveList();
             // Fetch available (free) space for mounted mountpoints
             dfProc.running = true;
+        }
+    }
+
+    // gvfs mounts (MTP phones / cameras / network) — queried through GIO so we
+    // get the real mount point, friendly name and icon. lsblk cannot see them.
+    Process {
+        id: gvfsMountProc
+        command: ["python3", "-c",
+            "import json\n" +
+            "out = []\n" +
+            "try:\n" +
+            "    import gi\n" +
+            "    gi.require_version('Gio', '2.0')\n" +
+            "    from gi.repository import Gio, GLib\n" +
+            "    vm = Gio.VolumeMonitor.get()\n" +
+            "    mounted = set()\n" +
+            "    for m in vm.get_mounts():\n" +
+            "        try:\n" +
+            "            r = m.get_root()\n" +
+            "            if r: mounted.add(r.get_uri() or '')\n" +
+            "        except Exception:\n" +
+            "            pass\n" +
+            "    targets = []\n" +
+            "    vnames = {}\n" +
+            "    for v in vm.get_volumes():\n" +
+            "        try:\n" +
+            "            ar = v.get_activation_root()\n" +
+            "            if not ar: continue\n" +
+            "            u = ar.get_uri() or ''\n" +
+            "            vnames[u] = v.get_name() or ''\n" +
+            "            if u.split(':')[0] in ('mtp', 'afc', 'gphoto2') and u not in mounted and v.can_mount():\n" +
+            "                targets.append(v)\n" +
+            "        except Exception:\n" +
+            "            pass\n" +
+            "    if targets:\n" +
+            "        loop = GLib.MainLoop()\n" +
+            "        pending = list(targets)\n" +
+            "        def step():\n" +
+            "            if not pending:\n" +
+            "                loop.quit()\n" +
+            "                return\n" +
+            "            v = pending.pop(0)\n" +
+            "            def cb(vol, res, data):\n" +
+            "                try:\n" +
+            "                    vol.mount_finish(res)\n" +
+            "                except Exception:\n" +
+            "                    pass\n" +
+            "                step()\n" +
+            "            try:\n" +
+            "                v.mount(Gio.MountMountFlags.NONE, None, None, cb, None)\n" +
+            "            except Exception:\n" +
+            "                step()\n" +
+            "        step()\n" +
+            "        GLib.timeout_add_seconds(12, loop.quit)\n" +
+            "        loop.run()\n" +
+            "    seen = {}\n" +
+            "    for m in vm.get_mounts():\n" +
+            "        try:\n" +
+            "            r = m.get_root()\n" +
+            "            if r is None: continue\n" +
+            "            p = r.get_path(); u = r.get_uri() or ''\n" +
+            "            if not p or u.startswith('file://'): continue\n" +
+            "            i = m.get_icon()\n" +
+            "            nm = m.get_name() or ''\n" +
+            "            if nm.lower() in ('mtp', 'afc', 'gphoto2') and vnames.get(u):\n" +
+            "                nm = vnames[u]\n" +
+            "            e = {'name': nm, 'path': p, 'uri': u,\n" +
+            "                 'icon': i.to_string() if i else ''}\n" +
+            "            if p not in seen:\n" +
+            "                seen[p] = e\n" +
+            "            elif (seen[p]['name'] or '').lower() in ('mtp', 'afc', 'gphoto2') and nm.lower() not in ('mtp', 'afc', 'gphoto2'):\n" +
+            "                seen[p] = e\n" +
+            "        except Exception:\n" +
+            "            pass\n" +
+            "    out = list(seen.values())\n" +
+            "except Exception:\n" +
+            "    pass\n" +
+            "print(json.dumps(out))\n"
+        ]
+        stdout: StdioCollector { id: gvfsOut }
+        onExited: function(exitCode) {
+            if (exitCode !== 0) return;
+            var arr;
+            try { arr = JSON.parse(gvfsOut.text || "[]"); } catch (e) { return; }
+            var list = [];
+            for (var i = 0; i < arr.length; i++) {
+                var m = arr[i] || {};
+                if (!m.path) continue;
+                var scheme = String(m.uri).split(":")[0];
+                var icon = "drive";
+                if (scheme === "mtp" || scheme === "afc" || scheme === "gphoto2")
+                    icon = "smartphone";
+                else if (scheme === "smb" || scheme === "sftp" || scheme === "nfs")
+                    icon = "folder_shared";
+                list.push({
+                    label: m.name || m.path.split("/").pop() || "Drive",
+                    path: m.path,
+                    device: m.uri || "",
+                    mounted: true,
+                    icon: icon,
+                    size: "",
+                    fstype: "gvfs"
+                });
+            }
+            root._gvfsEntries = list;
+            root._rebuildDriveList();
+            buildFolderDropdownModel();
         }
     }
 
