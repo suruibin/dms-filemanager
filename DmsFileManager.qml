@@ -21,6 +21,24 @@ DesktopPluginComponent {
     property bool acceptsKeyboardFocus: true
     property bool _previewBusy: false
 
+    // In-plugin notification pill (empty trash progress/result etc.)
+    property string _inlineToastText: ""
+    property bool _inlineToastError: false
+    property bool _inlineToastVisible: false
+
+    function showInlineToast(text, isError) {
+        _inlineToastText = text;
+        _inlineToastError = !!isError;
+        _inlineToastVisible = true;
+        _inlineToastTimer.restart();
+    }
+
+    Timer {
+        id: _inlineToastTimer
+        interval: 2600
+        onTriggered: root._inlineToastVisible = false
+    }
+
     layer.enabled: true
     layer.effect: OpacityMask {
         maskSource: Rectangle {
@@ -300,6 +318,9 @@ DesktopPluginComponent {
     // Resolved color for the empty indicator dot: "" (follow theme) → primary
     readonly property string emptyIndicatorColor: emptyColor !== "" ? emptyColor : Theme.primary
     property string folderColor: pluginData.folderColor ?? "#00BCD4"
+    // Color of folder/file names — used by the file views and the sidebar list.
+    // "" follows the default text color (see FileItemDelegate._nameColor).
+    property string nameColor: pluginData.nameColor ?? ""
     readonly property var favoritePaths: pluginData.favoritePaths ?? []
     onFavoritePathsChanged: buildFolderDropdownModel()
 
@@ -3027,13 +3048,28 @@ DesktopPluginComponent {
                     id: settingsDropdown
                     parent: settingsBtn
                     width: 240
-                    height: Math.min(640, settingsColumn.implicitHeight + Theme.spacingM * 2)
                     padding: 0
                     modal: true
                     dim: false
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                     x: settingsBtn.width - settingsDropdown.width
                     y: -height - 4
+
+                    // The panel opens *upwards* from the gear button. The widget
+                    // window is a layer-shell surface, so Qt draws this popup
+                    // inside it: whatever sticks out above the window top is
+                    // clipped (that is what cut the panel's rounded corners once
+                    // the list grew taller). Cap the height to the free space
+                    // above the button; longer lists scroll (settingsFlick).
+                    function spaceAboveButton() {
+                        return Math.min(640, Math.max(200, settingsBtn.mapToGlobal(0, 0).y - 12));
+                    }
+                    // mapToGlobal() is a method, so this binding cannot track the
+                    // button moving — refresh it when the panel opens, when the
+                    // layout is final.
+                    property real panelMaxHeight: spaceAboveButton()
+                    onAboutToShow: panelMaxHeight = spaceAboveButton()
+                    height: Math.min(panelMaxHeight, settingsColumn.implicitHeight + Theme.spacingM * 2)
 
                     background: Rectangle { color: "transparent" }
 
@@ -3043,11 +3079,43 @@ DesktopPluginComponent {
                         border.color: Theme.withAlpha(Theme.outline, 0.15)
                         border.width: 1
 
+                        // Scrollable settings list — the panel height is capped,
+                        // so anything beyond it (e.g. the language list opened)
+                        // stays reachable with the wheel. No scrollbar: its track
+                        // read as an unwanted line on the panel's right edge.
+                        Flickable {
+                            id: settingsFlick
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacingM
+                            contentWidth: width
+                            contentHeight: settingsColumn.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: contentHeight > height
+
+                            // One wheel notch scrolls a fixed distance — the native
+                            // step is small and device dependent.
+                            readonly property real wheelStep: 60
+
+                            WheelHandler {
+                                orientation: Qt.Vertical
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                onWheel: ev => {
+                                    // 120 == one wheel detent; touchpads report pixels.
+                                    let notches = ev.angleDelta.y !== 0
+                                        ? ev.angleDelta.y / 120.0
+                                        : ev.pixelDelta.y / 40.0;
+                                    ev.accepted = true;
+                                    if (notches === 0)
+                                        return;
+                                    let max = Math.max(0, settingsFlick.contentHeight - settingsFlick.height);
+                                    settingsFlick.contentY = Math.max(0, Math.min(max, settingsFlick.contentY - notches * settingsFlick.wheelStep));
+                                }
+                            }
 
                         Column {
                             id: settingsColumn
-                            anchors.fill: parent
-                            anchors.margins: Theme.spacingM
+                            width: settingsFlick.width
                             spacing: Theme.spacingS
 
                             // Top row: Desktop Widgets shortcut (left) + centered title
@@ -3165,7 +3233,7 @@ DesktopPluginComponent {
                                             border.width: root.emptyColor === modelData ? 2 : 1
                                             border.color: root.emptyColor === modelData ? Theme.surfaceText : Theme.withAlpha(Theme.outline, 0.3)
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                                onClicked: { root.emptyColor = modelData; if (pluginService) pluginService.savePluginData(pluginId, "emptyColor", modelData); settingsDropdown.close() } }
+                                                onClicked: { root.emptyColor = modelData; if (pluginService) pluginService.savePluginData(pluginId, "emptyColor", modelData) } }
                                         }
                                     }
                                     // Custom color picker
@@ -3181,7 +3249,7 @@ DesktopPluginComponent {
                                         id: gearEmptyColorDialog
                                         title: i18n("Empty Color")
                                         selectedColor: root.emptyColor !== "" ? root.emptyColor : Theme.primary
-                                        onAccepted: { if (pluginService) pluginService.savePluginData(pluginId, "emptyColor", selectedColor.toString()) }
+                                        onAccepted: { root.emptyColor = selectedColor.toString(); if (pluginService) pluginService.savePluginData(pluginId, "emptyColor", selectedColor.toString()) }
                                     }
                                 }
                             }
@@ -3198,7 +3266,7 @@ DesktopPluginComponent {
                                             border.width: root.folderColor === modelData ? 2 : 1
                                             border.color: root.folderColor === modelData ? Theme.surfaceText : Theme.withAlpha(Theme.outline, 0.3)
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                                onClicked: { root.folderColor = modelData; if (pluginService) pluginService.savePluginData(pluginId, "folderColor", modelData); settingsDropdown.close() } }
+                                                onClicked: { root.folderColor = modelData; if (pluginService) pluginService.savePluginData(pluginId, "folderColor", modelData) } }
                                         }
                                     }
                                     // Custom color picker
@@ -3214,7 +3282,46 @@ DesktopPluginComponent {
                                         id: gearFolderColorDialog
                                         title: i18n("Folder Color")
                                         selectedColor: root.folderColor !== "" ? root.folderColor : Theme.primary
-                                        onAccepted: { if (pluginService) pluginService.savePluginData(pluginId, "folderColor", selectedColor.toString()) }
+                                        onAccepted: { root.folderColor = selectedColor.toString(); if (pluginService) pluginService.savePluginData(pluginId, "folderColor", selectedColor.toString()) }
+                                    }
+                                }
+                            }
+
+                            // Folder / file name (label) color
+                            Column { width: parent.width; spacing: 6
+                                StyledText { text: i18n("File Name Color"); font.pixelSize: Theme.fontSizeSmall - 1; color: Theme.surfaceVariantText }
+                                Row { spacing: 5
+                                    Repeater {
+                                        model: ["", "#FF1744", "#00E676", "#FFEA00", "#448AFF", "#D500F9", "#00BFA5", "#FF9100", "#E91E63", "#00BCD4"]
+                                        delegate: Rectangle {
+                                            width: 14; height: 14; radius: modelData === "" ? 7 : 2
+                                            color: modelData === "" ? Theme.surfaceText : modelData
+                                            border.width: root.nameColor === modelData ? 2 : 1
+                                            border.color: root.nameColor === modelData ? Theme.surfaceText : Theme.withAlpha(Theme.outline, 0.3)
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.nameColor = modelData;
+                                                    if (pluginService) pluginService.savePluginData(pluginId, "nameColor", modelData);
+                                                } }
+                                        }
+                                    }
+                                    // Custom color picker
+                                    Rectangle {
+                                        width: 18; height: 18; radius: 4
+                                        color: "white"
+                                        border.width: 1
+                                        border.color: Theme.withAlpha(Theme.outline, 0.3)
+                                        StyledText { anchors.centerIn: parent; text: "+"; font.pixelSize: 16; color: "red"; font.bold: true }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: gearNameColorDialog.open() }
+                                    }
+                                    ColorDialog {
+                                        id: gearNameColorDialog
+                                        title: i18n("File Name Color")
+                                        selectedColor: root.nameColor !== "" ? root.nameColor : Theme.surfaceText
+                                        onAccepted: {
+                                            root.nameColor = selectedColor.toString();
+                                            if (pluginService) pluginService.savePluginData(pluginId, "nameColor", selectedColor.toString());
+                                        }
                                     }
                                 }
                             }
@@ -3231,7 +3338,7 @@ DesktopPluginComponent {
                                             border.width: root.sidebarColor === modelData ? 2 : 1
                                             border.color: root.sidebarColor === modelData ? Theme.surfaceText : Theme.withAlpha(Theme.outline, 0.3)
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                                onClicked: { root.sidebarColor = modelData; if (pluginService) pluginService.savePluginData(pluginId, "sidebarColor", modelData); settingsDropdown.close() } }
+                                                onClicked: { root.sidebarColor = modelData; if (pluginService) pluginService.savePluginData(pluginId, "sidebarColor", modelData) } }
                                         }
                                     }
                                     // Custom color picker
@@ -3247,7 +3354,7 @@ DesktopPluginComponent {
                                         id: gearSidebarColorDialog
                                         title: i18n("SideBar Color")
                                         selectedColor: root.sidebarColor !== "" ? root.sidebarColor : Theme.surfaceContainer
-                                        onAccepted: { if (pluginService) pluginService.savePluginData(pluginId, "sidebarColor", selectedColor.toString()) }
+                                        onAccepted: { root.sidebarColor = selectedColor.toString(); if (pluginService) pluginService.savePluginData(pluginId, "sidebarColor", selectedColor.toString()) }
                                     }
                                 }
                             }
@@ -3266,6 +3373,7 @@ DesktopPluginComponent {
                                             border.color: root.popupColor === modelData ? Theme.surfaceText : Theme.withAlpha(Theme.outline, 0.3)
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                                 onClicked: {
+                                                    root.popupColor = modelData;
                                                     if (pluginService) pluginService.savePluginData(pluginId, "popupColor", modelData)
                                                 }
                                             }
@@ -3284,7 +3392,7 @@ DesktopPluginComponent {
                                         id: gearPopupColorDialog
                                         title: i18n("Popup Color")
                                         selectedColor: root.popupColor !== "" ? root.popupColor : Theme.surfaceContainer
-                                        onAccepted: { if (pluginService) pluginService.savePluginData(pluginId, "popupColor", selectedColor.toString()) }
+                                        onAccepted: { root.popupColor = selectedColor.toString(); if (pluginService) pluginService.savePluginData(pluginId, "popupColor", selectedColor.toString()) }
                                     }
                                 }
                             }
@@ -3308,6 +3416,7 @@ DesktopPluginComponent {
                                     { label: "Tiếng Việt", code: "vi" }
                                 ]
                                 property bool langListOpen: false
+                                readonly property real langListHeight: Math.min(208, langListView.implicitHeight + 4)
                                 readonly property string _currentLangLabel: {
                                     for (var i = 0; i < _langModel.length; i++) {
                                         if (_langModel[i].code === root.pluginLanguage)
@@ -3365,14 +3474,35 @@ DesktopPluginComponent {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: langSection.langListOpen = !langSection.langListOpen
+                                            onClicked: {
+                                                langSection.langListOpen = !langSection.langListOpen;
+                                                if (langSection.langListOpen) {
+                                                    // Once the list has laid out, scroll
+                                                    // the panel just enough to reveal
+                                                    // its full height.
+                                                    Qt.callLater(function() {
+                                                        if (!langListBox.visible)
+                                                            return;
+                                                        var bottom = langListBox.mapToItem(settingsFlick.contentItem,
+                                                                                           0, langListBox.height).y;
+                                                        var maxY = Math.max(0, settingsFlick.contentHeight - settingsFlick.height);
+                                                        var target = Math.min(maxY, Math.max(0, bottom + 6 - settingsFlick.height));
+                                                        if (settingsFlick.contentY < target)
+                                                            settingsFlick.contentY = target;
+                                                    });
+                                                }
+                                            }
                                         }
                                     }
 
-                                    // Dropdown list
+                                    // Dropdown list — kept in the normal layout
+                                    // flow; right after opening the settings
+                                    // panel auto-scrolls so the whole list is
+                                    // visible without manual wheel scrolling.
                                     Rectangle {
+                                        id: langListBox
                                         width: parent.width
-                                        height: langSection.langListOpen ? Math.min(208, langListView.implicitHeight + 4) : 0
+                                        height: langSection.langListOpen ? langSection.langListHeight : 0
                                         radius: 4
                                         color: Theme.withAlpha(Theme.surfaceContainer, 0.98)
                                         border.color: Theme.withAlpha(Theme.outline, 0.15)
@@ -3435,6 +3565,7 @@ DesktopPluginComponent {
                                 }
                             }
                         }
+                        } // settingsFlick
 
                     }
                 }
@@ -3737,6 +3868,45 @@ DesktopPluginComponent {
                                 color: Theme.primary
                                 anchors.horizontalCenter: parent.horizontalCenter
                             }
+                        }
+                    }
+                }
+
+                // In-plugin notification pill — centered in the file browsing
+                // area so short-lived feedback (e.g. emptied trash) appears in
+                // the same place as the confirmation dialog.
+                Rectangle {
+                    id: inlineToastPill
+                    visible: root._inlineToastVisible
+                    z: 201
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 24, inlineToastRow.implicitWidth + Theme.spacingL)
+                    height: 36
+                    radius: 18
+                    color: root.popupColor !== "" ? root.popupColor : Theme.surfaceContainer
+                    border.color: root._inlineToastError ? Theme.error : Theme.withAlpha(Theme.outline, 0.25)
+                    border.width: 1
+                    enabled: false
+
+                    Row {
+                        id: inlineToastRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacingS
+
+                        DankIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: root._inlineToastError ? "error" : "check_circle"
+                            size: 16
+                            color: root._inlineToastError ? Theme.error : "#66BB6A"
+                        }
+
+                        StyledText {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, 360)
+                            elide: Text.ElideMiddle
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceText
+                            text: root._inlineToastText
                         }
                     }
                 }
@@ -4364,29 +4534,49 @@ DesktopPluginComponent {
                     contentHeight: folderDropdownColumn.implicitHeight
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    onMovementStarted: sidebarWheelAnim.stop()
+                    onMovementStarted: { sidebarWheelAnim.stop(); wheelTarget = contentY; }
+
+                    // Pending scroll position while a wheel animation is running.
+                    // Kept apart from contentY: every notch adds onto the pending
+                    // target, so quick successive notches accumulate instead of
+                    // being swallowed by the animation that is still in flight.
+                    property real wheelTarget: 0
+                    // Distance covered by one wheel notch (one detent = 120 in
+                    // angleDelta). Scaled to the visible height so a notch always
+                    // moves several rows no matter how long the list is.
+                    readonly property real wheelStep: Math.max(120, height * 0.40)
 
                     // Smooth wheel scrolling: the native Flickable wheel step is
-                    // jumpy, so intercept the wheel and animate contentY instead.
+                    // small and device dependent, so intercept the wheel and
+                    // animate contentY with a fixed per-notch distance instead.
                     NumberAnimation {
                         id: sidebarWheelAnim
                         target: folderDropdownFlick
                         property: "contentY"
-                        duration: 160
+                        duration: 140
                         easing.type: Easing.OutCubic
                     }
                     WheelHandler {
                         orientation: Qt.Vertical
                         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                         onWheel: ev => {
-                            let delta = ev.pixelDelta.y !== 0
-                                ? ev.pixelDelta.y
-                                : ev.angleDelta.y * 4.0;
+                            // 120 == one wheel detent. High-resolution wheels and
+                            // touchpads report fractions; continuous touchpad
+                            // scrolls only carry pixelDelta.
+                            let notches = ev.angleDelta.y !== 0
+                                ? ev.angleDelta.y / 120.0
+                                : ev.pixelDelta.y / 40.0;
+                            ev.accepted = true;
+                            if (notches === 0)
+                                return;
                             let max = Math.max(0, folderDropdownFlick.contentHeight - folderDropdownFlick.height);
-                            let target = Math.max(0, Math.min(max, folderDropdownFlick.contentY - delta));
+                            let base = sidebarWheelAnim.running
+                                ? folderDropdownFlick.wheelTarget
+                                : folderDropdownFlick.contentY;
+                            let target = Math.max(0, Math.min(max, base - notches * folderDropdownFlick.wheelStep));
+                            folderDropdownFlick.wheelTarget = target;
                             sidebarWheelAnim.to = target;
                             sidebarWheelAnim.restart();
-                            ev.accepted = true;
                         }
                     }
 
@@ -4485,7 +4675,11 @@ DesktopPluginComponent {
                                 text: modelData.label
                                 font.pixelSize: Theme.fontSizeSmall
                                 font.bold: isPinned || (root.folderType === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive)
-                                color: isPinned ? Theme.primary : ((root.folderType === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive) ? root.folderColor : Theme.surfaceText)
+                                // "File Name Color" overrides every sidebar label; when
+                                // unset the pinned / active-folder highlights apply.
+                                color: root.nameColor !== ""
+                                    ? root.nameColor
+                                    : (isPinned ? Theme.primary : ((root.folderType === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive) ? root.folderColor : Theme.surfaceText))
                                 anchors.verticalCenter: parent.verticalCenter
                                 elide: Text.ElideRight
                                 width: parent.width - (modelData.value === "favorite" || modelData.value === "bookmark" ? 25 : modelData.value === "trash" ? 40 : (modelData.value === "drive" && modelData.mounted) ? 25 : 0) - Theme.spacingS
@@ -4651,79 +4845,71 @@ DesktopPluginComponent {
         // Empty trash confirmation dialog
         Popup {
             id: emptyTrashConfirm
-            parent: folderDropdownContent
-            width: 180
-            height: 80
-            x: (parent.width - width) / 2
-            y: (parent.height - height) / 2
+            // Center inside the file browsing area (right side), not the
+            // whole plugin: filesContainer starts after the sidebar.
+            parent: filesContainer
+            width: 240
+            height: dialogColumn.implicitHeight + Theme.spacingM * 2
+            x: Math.round((filesContainer.width - width) / 2)
+            y: Math.round((filesContainer.height - height) / 2)
             padding: 0
             modal: true
-            dim: true
+            // No dim: the plugin is a layer-shell surface, so the overlay
+            // would darken the whole file manager behind the confirmation.
+            dim: false
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
             background: Rectangle {
-                color: Theme.surfaceContainer
+                color: root.popupColor !== "" ? root.popupColor : Theme.surfaceContainer
                 radius: Theme.cornerRadius
                 border.color: Theme.withAlpha(Theme.outline, 0.15)
                 border.width: 1
             }
 
             contentItem: Column {
-                anchors.centerIn: parent
-                spacing: 8
+                id: dialogColumn
+                anchors.fill: parent
+                anchors.margins: Theme.spacingM
+                spacing: Theme.spacingM
 
                 StyledText {
+                    width: parent.width
                     text: i18n("Empty Trash")
                     font.pixelSize: Theme.fontSizeSmall
                     font.bold: true
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    color: Theme.surfaceText
                 }
 
                 Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 12
+                    width: parent.width
+                    spacing: Theme.spacingS
+                    layoutDirection: Qt.RightToLeft
 
-                    Rectangle {
-                        width: 60; height: 24; radius: 4
-                        color: Theme.error
-                        StyledText {
-                            text: i18n("Empty")
-                            color: "white"
-                            font.pixelSize: Theme.fontSizeSmall - 1
-                            anchors.centerIn: parent
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                ToastService.showToast(i18n("Emptying trash…"), ToastService.levelInfo);
-                                Proc.runCommand("emptyTrash-" + Math.random(),
-                                    ["gio", "trash", "--empty"], (out, code) => {
-                                    if (code !== 0)
-                                        ToastService.showToast(i18n("Failed to empty trash") + (out && out.trim() ? ": " + out.trim() : ""), ToastService.levelError);
-                                    else
-                                        ToastService.showToast(i18n("Trash emptied"), ToastService.levelInfo);
-                                    folderModel.folder = Qt.resolvedUrl(root.targetFolderUrl);
-                                }, 0, Proc.noTimeout);
-                                emptyTrashConfirm.close();
-                            }
+                    DankButton {
+                        text: i18n("Empty")
+                        buttonHeight: 28
+                        backgroundColor: Theme.error
+                        textColor: "white"
+                        onClicked: {
+                            root.showInlineToast(i18n("Emptying trash…"), false);
+                            Proc.runCommand("emptyTrash-" + Math.random(),
+                                ["gio", "trash", "--empty"], (out, code) => {
+                                if (code !== 0)
+                                    root.showInlineToast(i18n("Failed to empty trash") + (out && out.trim() ? ": " + out.trim() : ""), true);
+                                else
+                                    root.showInlineToast(i18n("Trash emptied"), false);
+                                folderModel.folder = Qt.resolvedUrl(root.targetFolderUrl);
+                            }, 0, Proc.noTimeout);
+                            emptyTrashConfirm.close();
                         }
                     }
 
-                    Rectangle {
-                        width: 60; height: 24; radius: 4
-                        color: Theme.surfaceVariant
-                        StyledText {
-                            text: i18n("Cancel")
-                            color: Theme.surfaceVariantText
-                            font.pixelSize: Theme.fontSizeSmall - 1
-                            anchors.centerIn: parent
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: emptyTrashConfirm.close()
-                        }
+                    DankButton {
+                        text: i18n("Cancel")
+                        buttonHeight: 28
+                        backgroundColor: Theme.surfaceContainerHigh
+                        textColor: Theme.surfaceText
+                        onClicked: emptyTrashConfirm.close()
                     }
                 }
             }
@@ -5459,6 +5645,7 @@ DesktopPluginComponent {
     Shortcut {
         sequence: "Ctrl+S"
         enabled: previewPopup.opened && previewPopup.isText
+                 && (!previewPopup.isMarkdown || previewPopup._mdEditMode)
         onActivated: previewPopup._saveTextFile()
     }
     Popup {
@@ -5551,6 +5738,9 @@ DesktopPluginComponent {
         property bool _wheelLocked: false
         property int _selectedSubTrack: -1
         property bool _imageNameVisible: true
+        // Markdown: false = rendered reading view, true = source editing
+        // (line numbers + Ctrl+S), toggled from the header button.
+        property bool _mdEditMode: false
         property bool _slideshowRunning: false
         property real _transitionProgress: 0
         property bool _effectActive: false
@@ -5623,6 +5813,7 @@ DesktopPluginComponent {
         onFilePathChanged: {
             _textContent = "";
             _textLoading = false;
+            _mdEditMode = false;
             // Size comes from the model item; mtime is fetched via stat —
             // FolderListModel's fileModified is UTC-shifted and displays a
             // wrong local time (same reason InfoDialog shells out to stat).
@@ -5698,10 +5889,182 @@ DesktopPluginComponent {
             return min + ":" + (sec < 10 ? "0" : "") + sec;
         }
         readonly property var imageExts: ["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"]
-        readonly property var textExts: ["txt", "md", "py", "js", "qml", "json", "xml", "html", "css", "cpp", "h", "c", "sh", "yml", "yaml", "ini", "cfg", "conf", "log", "toml", "rs", "go", "ts"]
+        readonly property var textExts: ["txt", "md", "markdown", "py", "js", "qml", "json", "xml", "html", "css", "cpp", "h", "c", "sh", "yml", "yaml", "ini", "cfg", "conf", "log", "toml", "rs", "go", "ts"]
         readonly property var videoExts: ["mkv", "mp4", "avi", "mov", "webm", "flv", "wmv", "m4v", "mpg", "mpeg"]
         readonly property bool isImage: imageExts.indexOf(fileExt) !== -1
         readonly property bool isText: textExts.indexOf(fileExt) !== -1
+        readonly property bool isMarkdown: fileExt === "md" || fileExt === "markdown"
+
+        // ── Minimal Markdown → Qt rich text renderer ────────────────────────
+        // Renders headings, lists, task lists, code fences, inline code,
+        // emphasis, links, blockquotes, tables, rules and images (as labels)
+        // with the current theme colors. Raw HTML is escaped, never executed.
+        function _mdEscape(s) {
+            return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                             .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+        }
+
+        function _mdInline(src) {
+            var t = _mdEscape(src);
+            var codes = [];
+            // Inline code is extracted first so emphasis inside it is kept raw.
+            t = t.replace(/`([^`]+)`/g, function(m, c) {
+                codes.push(c);
+                return "\u0000" + (codes.length - 1) + "\u0000";
+            });
+            // Images render as a themed label (QML rich text cannot load <img>).
+            t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, function(m, alt) {
+                return "<span style='color:" + Theme.surfaceVariantText + "'>🖼 " + alt + "</span>";
+            });
+            t = t.replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, function(m, txt, url) {
+                return "<a href='" + url + "' style='color:" + Theme.primary + "'>" + txt + "</a>";
+            });
+            t = t.replace(/\*\*\*([^*]+)\*\*\*/g, "<b><i>$1</i></b>");
+            t = t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+            t = t.replace(/(^|[^*])\*([^*\s][^*]*?)\*/g, "$1<i>$2</i>");
+            t = t.replace(/__([^_]+)__/g, "<b>$1</b>");
+            t = t.replace(/(^|[^_])_([^_\s][^_]*?)_/g, "$1<i>$2</i>");
+            t = t.replace(/~~([^~]+)~~/g, "<s>$1</s>");
+            t = t.replace(/\u0000(\d+)\u0000/g, function(m, i) {
+                return "<code style='font-family:monospace; background-color:" +
+                       Theme.surfaceContainerHigh + "; color:" + Theme.primary + "'>" + codes[i] + "</code>";
+            });
+            return t;
+        }
+
+        function _mdSplitRow(line) {
+            var s = String(line).trim();
+            if (s.charAt(0) === "|") s = s.substring(1);
+            if (s.charAt(s.length - 1) === "|") s = s.substring(0, s.length - 1);
+            return s.split("|").map(function(x) { return x.trim(); });
+        }
+
+        function _mdToHtml(md) {
+            var lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+            var html = [];
+            var i = 0;
+            var para = [];
+
+            function flushPara() {
+                if (para.length > 0) {
+                    html.push("<p style='margin-top:2px; margin-bottom:2px'>" + _mdInline(para.join(" ")) + "</p>");
+                    para = [];
+                }
+            }
+
+            while (i < lines.length) {
+                var line = lines[i];
+
+                // Fenced code block (```lang … ```)
+                if (/^\s*```/.test(line)) {
+                    flushPara();
+                    var buf = [];
+                    i++;
+                    while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+                        buf.push(lines[i]);
+                        i++;
+                    }
+                    if (i < lines.length) i++;
+                    html.push("<pre style='font-family:monospace; font-size:" + Theme.fontSizeSmall +
+                              "px; color:" + Theme.surfaceText + "; background-color:" +
+                              Theme.surfaceContainerHigh + "'>" + _mdEscape(buf.join("\n")) + "</pre>");
+                    continue;
+                }
+
+                if (/^\s*$/.test(line)) { flushPara(); i++; continue; }
+
+                // Horizontal rule
+                if (/^\s*([-*_])\s*(\1\s*){2,}$/.test(line)) {
+                    flushPara();
+                    html.push("<hr/>");
+                    i++;
+                    continue;
+                }
+
+                // Heading (# … ######)
+                var h = line.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
+                if (h) {
+                    flushPara();
+                    var sizes = [24, 21, 18, 16, 15, 14];
+                    var size = sizes[h[1].length - 1];
+                    html.push("<p style='font-size:" + size + "px; font-weight:600; margin-top:10px; margin-bottom:4px'>" +
+                              _mdInline(h[2]) + "</p>");
+                    i++;
+                    continue;
+                }
+
+                // GFM table: row with pipes followed by a separator row
+                if (line.indexOf("|") !== -1 && i + 1 < lines.length &&
+                    /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+                    flushPara();
+                    var header = _mdSplitRow(line);
+                    i += 2;
+                    var rows = [];
+                    while (i < lines.length && lines[i].indexOf("|") !== -1 && !/^\s*$/.test(lines[i])) {
+                        rows.push(_mdSplitRow(lines[i]));
+                        i++;
+                    }
+                    var tb = "<table border='1' cellspacing='0' cellpadding='4' style='border-color:" + Theme.outline + "'>";
+                    tb += "<tr>";
+                    for (var c = 0; c < header.length; c++)
+                        tb += "<th style='color:" + Theme.surfaceText + "; font-weight:600'>" + _mdInline(header[c]) + "</th>";
+                    tb += "</tr>";
+                    for (var r = 0; r < rows.length; r++) {
+                        tb += "<tr>";
+                        for (var c2 = 0; c2 < header.length; c2++)
+                            tb += "<td style='color:" + Theme.surfaceText + "'>" +
+                                  _mdInline(rows[r][c2] !== undefined ? rows[r][c2] : "") + "</td>";
+                        tb += "</tr>";
+                    }
+                    tb += "</table>";
+                    html.push(tb);
+                    continue;
+                }
+
+                // Blockquote
+                var q = line.match(/^\s*>\s?(.*)$/);
+                if (q) {
+                    flushPara();
+                    var qbuf = [q[1]];
+                    i++;
+                    while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+                        qbuf.push(lines[i].replace(/^\s*>\s?/, ""));
+                        i++;
+                    }
+                    html.push("<p style='color:" + Theme.surfaceVariantText + "; font-style:italic'>│ " +
+                              _mdInline(qbuf.join(" ")) + "</p>");
+                    continue;
+                }
+
+                // Lists (nesting by leading spaces) — bullets are plain text
+                // so Qt always renders them regardless of CSS support.
+                var li = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+                if (li) {
+                    flushPara();
+                    var level = Math.min(6, Math.floor(li[1].length / 2));
+                    var ordered = /\d/.test(li[2]);
+                    var body = li[3];
+                    var marker = ordered ? li[2].replace(/[.)]$/, "") + "." : (level > 0 ? "◦" : "•");
+                    var task = body.match(/^\[([ xX])\]\s+(.*)$/);
+                    if (task) {
+                        marker = task[1].toLowerCase() === "x" ? "☑" : "☐";
+                        body = task[2];
+                    }
+                    var pad = "";
+                    for (var p = 0; p < level; p++) pad += "&nbsp;&nbsp;&nbsp;&nbsp;";
+                    html.push("<p style='margin-top:1px; margin-bottom:1px'>" + pad + marker +
+                              "&nbsp;" + _mdInline(body) + "</p>");
+                    i++;
+                    continue;
+                }
+
+                // Paragraph text (consecutive lines are joined with a space)
+                para.push(line.trim());
+                i++;
+            }
+            flushPara();
+            return html.join("\n");
+        }
 
         // Refuse to slurp huge files into memory — show a hint instead.
         readonly property int _textPreviewMaxBytes: 10 * 1024 * 1024
@@ -5954,10 +6317,11 @@ DesktopPluginComponent {
             Loader {
                 id: textPreviewLoader
                 active: previewPopup.isText
+                        && (!previewPopup.isMarkdown || previewPopup._mdEditMode)
                 visible: active
                 anchors.fill: parent
                 anchors.margins: Theme.spacingM
-                anchors.topMargin: 18
+                anchors.topMargin: previewPopup.isMarkdown ? 32 : 18
                 sourceComponent: Flickable {
                     id: textFlick
                     anchors.fill: parent
@@ -5965,6 +6329,16 @@ DesktopPluginComponent {
                     contentWidth: width
                     contentHeight: textPreviewArea.height
                     boundsBehavior: Flickable.StopAtBounds
+                    onMovementStarted: { textWheelAnim.stop(); wheelTarget = contentY; }
+
+                    // Pending scroll position while a wheel animation is in
+                    // flight: quick successive notches accumulate onto it
+                    // instead of being recomputed from the mid-animation
+                    // contentY (which made fast wheel spins feel slow).
+                    property real wheelTarget: 0
+                    // Distance covered by one wheel notch, scaled to the
+                    // viewport so a notch always moves several lines.
+                    readonly property real wheelStep: Math.max(480, height * 0.8)
 
                     property var gutterModel: []
                     property real gutterWidth: 0
@@ -6044,7 +6418,7 @@ DesktopPluginComponent {
                         // Fast wheel scrolling: TextArea scrolls internally with
                         // no exposed contentY, so size it to its full content and
                         // let the Flickable scroll instead — intercepted here with
-                        // an animated contentY (sidebar pattern, x4.0 per notch).
+                        // an animated contentY (sidebar pattern).
                         NumberAnimation {
                             id: textWheelAnim
                             target: textFlick
@@ -6056,14 +6430,23 @@ DesktopPluginComponent {
                             orientation: Qt.Vertical
                             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                             onWheel: ev => {
-                                let delta = ev.pixelDelta.y !== 0
-                                    ? ev.pixelDelta.y * 3.0
-                                    : ev.angleDelta.y * 4.0;
+                                // 120 == one wheel detent. High-resolution wheels
+                                // and touchpads report fractions; continuous
+                                // touchpad scrolls only carry pixelDelta.
+                                let notches = ev.angleDelta.y !== 0
+                                    ? ev.angleDelta.y / 120.0
+                                    : ev.pixelDelta.y / 40.0;
+                                ev.accepted = true;
+                                if (notches === 0)
+                                    return;
                                 let max = Math.max(0, textFlick.contentHeight - textFlick.height);
-                                let target = Math.max(0, Math.min(max, textFlick.contentY - delta));
+                                let base = textWheelAnim.running
+                                    ? textFlick.wheelTarget
+                                    : textFlick.contentY;
+                                let target = Math.max(0, Math.min(max, base - notches * textFlick.wheelStep));
+                                textFlick.wheelTarget = target;
                                 textWheelAnim.to = target;
                                 textWheelAnim.restart();
-                                ev.accepted = true;
                             }
                         }
                     }
@@ -6072,6 +6455,95 @@ DesktopPluginComponent {
                         // Always visible while content overflows; hidden when
                         // the text fits (AsNeeded only shows on interaction).
                         policy: textFlick.contentHeight > textFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                        width: 8
+                        topPadding: 8
+                        bottomPadding: 8
+                        background: Rectangle { color: "transparent" }
+                        contentItem: Rectangle {
+                            implicitWidth: 8
+                            radius: 4
+                            color: Theme.withAlpha(Theme.outline, 0.35)
+                        }
+                    }
+                }
+            }
+
+            // ====== Markdown preview page ======
+            // Rendered with Qt rich text so headings, lists, code blocks,
+            // quotes and tables read like a real markdown viewer.
+            Loader {
+                id: markdownPreviewLoader
+                active: previewPopup.isMarkdown && !previewPopup._mdEditMode
+                visible: active
+                anchors.fill: parent
+                anchors.margins: Theme.spacingM
+                anchors.topMargin: previewPopup.isMarkdown ? 32 : 18
+                sourceComponent: Flickable {
+                    id: mdFlick
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: width
+                    contentHeight: mdArea.height
+                    boundsBehavior: Flickable.StopAtBounds
+                    onMovementStarted: { mdWheelAnim.stop(); wheelTarget = contentY; }
+
+                    property real wheelTarget: 0
+                    readonly property real wheelStep: Math.max(480, height * 0.8)
+
+                    TextArea {
+                        id: mdArea
+                        width: mdFlick.width
+                        height: Math.max(implicitHeight, mdFlick.height)
+                        leftPadding: Theme.spacingS + 4
+                        rightPadding: Theme.spacingS + 4
+                        topPadding: 4
+                        readOnly: true
+                        textFormat: TextEdit.RichText
+                        wrapMode: TextEdit.Wrap
+                        font.pixelSize: Theme.fontSizeSmall + 1
+                        color: Theme.surfaceText
+                        selectionColor: Qt.rgba(0, 0.7, 0, 0.35)
+                        selectedTextColor: Theme.surfaceText
+                        background: null
+                        text: previewPopup._mdToHtml(previewPopup._textContent)
+                        placeholderText: previewPopup._textLoading ? i18n("Loading\u2026") : ""
+                        placeholderTextColor: Theme.surfaceVariantText
+                        onLinkActivated: link => {
+                            if (/^(https?:|mailto:)/.test(link))
+                                Qt.openUrlExternally(link);
+                        }
+
+                        NumberAnimation {
+                            id: mdWheelAnim
+                            target: mdFlick
+                            property: "contentY"
+                            duration: 140
+                            easing.type: Easing.OutCubic
+                        }
+                        WheelHandler {
+                            orientation: Qt.Vertical
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: ev => {
+                                let notches = ev.angleDelta.y !== 0
+                                    ? ev.angleDelta.y / 120.0
+                                    : ev.pixelDelta.y / 40.0;
+                                ev.accepted = true;
+                                if (notches === 0)
+                                    return;
+                                let max = Math.max(0, mdFlick.contentHeight - mdFlick.height);
+                                let base = mdWheelAnim.running
+                                    ? mdFlick.wheelTarget
+                                    : mdFlick.contentY;
+                                let target = Math.max(0, Math.min(max, base - notches * mdFlick.wheelStep));
+                                mdFlick.wheelTarget = target;
+                                mdWheelAnim.to = target;
+                                mdWheelAnim.restart();
+                            }
+                        }
+                    }
+
+                    ScrollBar.vertical: ScrollBar {
+                        policy: mdFlick.contentHeight > mdFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
                         width: 8
                         topPadding: 8
                         bottomPadding: 8
@@ -6186,12 +6658,45 @@ DesktopPluginComponent {
                 anchors.centerIn: parent
             }
 
+            // Markdown view toggle (top-left): rendered reading view ⇄ source
+            // editing with line numbers.
+            Rectangle {
+                visible: previewPopup.isMarkdown
+                z: 10
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.topMargin: 2
+                anchors.leftMargin: Theme.spacingM
+                width: 26
+                height: 26
+                radius: 13
+                color: mdToggleMA.containsMouse
+                       ? Theme.withAlpha(Theme.primary, 0.25)
+                       : Theme.withAlpha(Theme.surfaceContainerHigh, 0.7)
+                Behavior on color { ColorAnimation { duration: 120 } }
+
+                DankIcon {
+                    anchors.centerIn: parent
+                    name: previewPopup._mdEditMode ? "visibility" : "edit"
+                    size: 15
+                    color: previewPopup._mdEditMode ? Theme.primary : Theme.surfaceText
+                }
+
+                MouseArea {
+                    id: mdToggleMA
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: previewPopup._mdEditMode = !previewPopup._mdEditMode
+                }
+            }
+
             // Top-center filename label
             StyledText {
                 anchors.top: parent.top
                 anchors.topMargin: 2
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(implicitWidth, parent.width - 120)
+                width: Math.min(implicitWidth, parent.width - (previewPopup.isMarkdown ? 170 : 120))
                 text: previewPopup.fileName
                 font.pixelSize: Theme.fontSizeSmall
                 font.bold: true

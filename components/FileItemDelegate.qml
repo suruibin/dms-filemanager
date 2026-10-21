@@ -54,6 +54,12 @@ Item {
     // Colors matching Theme.primary / Theme.surfaceText (hardcoded since Theme not available)
     readonly property color _primary:     Qt.rgba(0.39, 0.59, 1.0, 1.0)
     readonly property color _surfaceText: Qt.rgba(1, 1, 1, 1)
+    // Color of this item's name label: the "File Name Color" configured in the plugin
+    // settings, falling back to the default text color when unset.
+    readonly property color _nameColor: {
+        const c = delegate.dmsFileManager ? delegate.dmsFileManager.nameColor : "";
+        return (c !== undefined && c !== null && String(c) !== "") ? c : _surfaceText;
+    }
 
     readonly property color _bgNormal: ma.containsMouse
         ? (belongingStackId !== ""
@@ -157,7 +163,7 @@ Item {
                 visible: !delegate.editing
                 font.pixelSize: delegate.labelPixelSize
                 text: delegate.displayBaseName
-                color: _surfaceText
+                color: delegate._nameColor
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 maximumLineCount: delegate.labelMaxLines
@@ -189,7 +195,7 @@ Item {
                 font.pixelSize: delegate.labelPixelSize
                 width: parent.width - delegate.thumbnailSize - 6 - (delegate._pinned ? delegate.pinIconSize + 4 : 0) - (delegate._isFavorite ? 14 : 0) - (delegate.isEmpty ? 10 : 0)
                 text: delegate.displayBaseName
-                color: _surfaceText
+                color: delegate._nameColor
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
                 maximumLineCount: 1
