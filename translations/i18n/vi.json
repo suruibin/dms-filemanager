@@ -188,5 +188,10 @@
   "No polkit authentication agent, use sudo in a terminal": "Không có tác nhân xác thực polkit, hãy dùng sudo trong terminal",
   "File too large to preview (over 10 MB), open it in an external editor": "Tệp quá lớn để xem trước (trên 10 MB), hãy mở bằng trình soạn thảo bên ngoài",
   "Failed to empty trash": "Xóa thùng rác thất bại",
-  "Failed to save file": "Lưu tệp thất bại"
+  "Failed to save file": "Lưu tệp thất bại",
+  "Idle Slideshow": "Trình chiếu khi nhàn rỗi",
+  "Enable": "Bật",
+  "Idle Time": "Thời gian nhàn rỗi",
+  "Choose Folder": "Chọn thư mục",
+  "Image Folder": "Thư mục ảnh"
 }

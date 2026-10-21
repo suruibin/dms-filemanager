@@ -4,6 +4,7 @@ import Qt.labs.folderlistmodel
 import Qt.labs.platform as Platform
 import Qt5Compat.GraphicalEffects
 import Quickshell
+import Quickshell.Wayland
 import Quickshell.Widgets
 import Quickshell.Io
 import qs.Common
@@ -233,6 +234,18 @@ DesktopPluginComponent {
     property bool _isOnDrive: false
     // Current drive info (label, path, icon) for showing drive entry in folderDropdown
     property var _currentDriveInfo: ({})
+
+    // ── Idle slideshow (screensaver) ─────────────────────────────────────────
+    // Plays images from a folder inside the plugin after the configured
+    // period of inactivity.
+    property bool slideshowEnabled: false
+    property string slideshowPath: ""
+    property real slideshowIdleMinutes: 5
+    property bool _slideshowPending: false
+    // True while the idle slideshow is driving the normal preview popup.
+    property bool _idlePreviewActive: false
+    property bool _idleWatcherUnavailable: false
+    property bool _idleWatcherReady: false
 
     readonly property string targetFolderUrl: {
         switch (folderType) {
@@ -1450,6 +1463,10 @@ DesktopPluginComponent {
     Component.onCompleted: {
         buildFolderDropdownModel();
         _applyPluginLanguage(pluginLanguage);
+        if (pluginData.slideshowEnabled !== undefined) slideshowEnabled = pluginData.slideshowEnabled;
+        if (pluginData.slideshowPath !== undefined) slideshowPath = pluginData.slideshowPath;
+        if (pluginData.slideshowIdleMinutes !== undefined) slideshowIdleMinutes = pluginData.slideshowIdleMinutes;
+        _restartIdleTimer();
         // Kick off initial lsblk scan and gvfs mount scan
         Qt.callLater(function() {
             lsblkProc.running = true;
@@ -3406,6 +3423,125 @@ DesktopPluginComponent {
                                 }
                             }
 
+                            // Idle slideshow (screensaver)
+                            Column {
+                                width: parent.width
+                                spacing: 6
+
+                                Item {
+                                    width: parent.width
+                                    height: 18
+                                    StyledText {
+                                        text: i18n("Idle Slideshow")
+                                        font.pixelSize: Theme.fontSizeSmall - 1
+                                        color: Theme.surfaceVariantText
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Rectangle {
+                                        width: 30; height: 16; radius: 8
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: root.slideshowEnabled ? Theme.primary : Theme.withAlpha(Theme.outline, 0.35)
+                                        Rectangle {
+                                            width: 12; height: 12; radius: 6; y: 2
+                                            x: root.slideshowEnabled ? 16 : 2
+                                            color: root.slideshowEnabled ? Theme.onPrimary : Theme.surfaceText
+                                            Behavior on x { NumberAnimation { duration: 120 } }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.slideshowEnabled = !root.slideshowEnabled;
+                                                if (pluginService) pluginService.savePluginData(pluginId, "slideshowEnabled", root.slideshowEnabled);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row {
+                                    spacing: 4
+                                    StyledText {
+                                        text: i18n("Idle Time")
+                                        font.pixelSize: Theme.fontSizeSmall - 1
+                                        color: Theme.surfaceText
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Repeater {
+                                        model: [0.5, 1, 3, 5, 10, 30]
+                                        delegate: Rectangle {
+                                            width: 22; height: 16; radius: 3
+                                            color: root.slideshowIdleMinutes === modelData ? Theme.primary : "transparent"
+                                            border.width: 1
+                                            border.color: root.slideshowIdleMinutes === modelData ? Theme.primary : Theme.withAlpha(Theme.outline, 0.3)
+                                            StyledText {
+                                                anchors.centerIn: parent
+                                                text: modelData < 1 ? "30s" : modelData + "m"
+                                                font.pixelSize: Theme.fontSizeSmall - 3
+                                                color: root.slideshowIdleMinutes === modelData ? Theme.onPrimary : Theme.surfaceText
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.slideshowIdleMinutes = modelData;
+                                                    if (pluginService) pluginService.savePluginData(pluginId, "slideshowIdleMinutes", modelData);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: parent.width; height: 24; radius: 4
+                                    color: folderPickArea.containsMouse ? Theme.withAlpha(Theme.primary, 0.1) : Theme.withAlpha(Theme.outline, 0.08)
+                                    border.width: 1
+                                    border.color: Theme.withAlpha(Theme.outline, 0.25)
+                                    Row {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 6
+                                        spacing: 4
+                                        DankIcon {
+                                            name: "folder"; size: 13
+                                            color: Theme.surfaceVariantText
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        StyledText {
+                                            width: parent.width - 20
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: root.slideshowPath !== "" ? root.slideshowPath : i18n("Choose Folder")
+                                            font.pixelSize: Theme.fontSizeSmall - 2
+                                            color: root.slideshowPath !== "" ? Theme.surfaceText : Theme.surfaceVariantText
+                                            elide: Text.ElideMiddle
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: folderPickArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: slideshowFolderDialog.open()
+                                    }
+                                }
+
+                                FolderDialog {
+                                    id: slideshowFolderDialog
+                                    title: i18n("Image Folder")
+                                    currentFolder: root.slideshowPath !== ""
+                                        ? ("file://" + root.slideshowPath)
+                                        : Platform.StandardPaths.writableLocation(Platform.StandardPaths.PicturesLocation).toString()
+                                    onAccepted: {
+                                        var p = String(selectedFolder);
+                                        if (p.indexOf("file://") === 0)
+                                            p = decodeURIComponent(p.substring(7));
+                                        root.slideshowPath = p;
+                                        if (pluginService) pluginService.savePluginData(pluginId, "slideshowPath", p);
+                                    }
+                                }
+                            }
+
                             // Language switcher — dropdown style
                             Item {
                                 id: langSection
@@ -4614,7 +4750,6 @@ DesktopPluginComponent {
                 Row {
                     width: parent.width
                     height: 24
-                    visible: !isSeparator
                     anchors.right: parent.right
 
                     StyledText {
@@ -5639,6 +5774,173 @@ DesktopPluginComponent {
         }
     }
 
+    // ── Idle slideshow ───────────────────────────────────────────────────────
+    // After the configured idle period, play images from the chosen folder
+    // inside the plugin's file area. Any input dismisses it immediately.
+    // Some compositors (niri forks) never emit per-seat ext-idle-notify events,
+    // so user activity is tracked by reading evdev directly. The helper prints
+    // "A" at most once per second when input is detected.
+    Process {
+        id: activityProc
+        running: root.slideshowEnabled && root.slideshowPath !== "" && !root._idleWatcherUnavailable
+        command: ["python3", "-u", "-c",
+            "import glob, os, select, sys, time\n" +
+            "fds = []\n" +
+            "for p in glob.glob('/dev/input/event*'):\n" +
+            "    try:\n" +
+            "        fds.append(os.open(p, os.O_RDONLY | os.O_NONBLOCK))\n" +
+            "    except OSError:\n" +
+            "        pass\n" +
+            "if not fds:\n" +
+            "    print('NODEV', flush=True)\n" +
+            "    sys.exit(0)\n" +
+            "print('READY', flush=True)\n" +
+            "last = 0.0\n" +
+            "while True:\n" +
+            "    r, _, _ = select.select(fds, [], [], 1.0)\n" +
+            "    if not r:\n" +
+            "        continue\n" +
+            "    for f in r:\n" +
+            "        try:\n" +
+            "            os.read(f, 65536)\n" +
+            "        except OSError:\n" +
+            "            pass\n" +
+            "    now = time.monotonic()\n" +
+            "    if now - last >= 1.0:\n" +
+            "        last = now\n" +
+            "        print('A', flush=True)\n"
+        ]
+        stdout: SplitParser {
+            onRead: line => {
+                if (line === "NODEV") {
+                    root._idleWatcherUnavailable = true;
+                } else if (line === "READY") {
+                    root._idleWatcherReady = true;
+                                        root._restartIdleTimer();
+                } else if (line === "A") {
+                    root._notifyUserActivity();
+                }
+            }
+        }
+    }
+
+    // Fallback for sessions where /dev/input is not readable.
+    IdleMonitor {
+        id: slideshowIdleMonitor
+        enabled: root._idleWatcherUnavailable && root.slideshowEnabled
+                 && root.slideshowPath !== ""
+        timeout: Math.max(5, root.slideshowIdleMinutes * 60)
+        respectInhibitors: false
+        onIsIdleChanged: {
+            if (isIdle && enabled)
+                root._startSlideshow();
+            else if (!isIdle)
+                root._stopSlideshow();
+        }
+    }
+
+    Process {
+        id: slideshowImageProc
+        command: ["python3", "-c",
+            "import json, os, sys\n" +
+            "exts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.avif'}\n" +
+            "out = []\n" +
+            "try:\n" +
+            "    for e in os.scandir(sys.argv[1]):\n" +
+            "        if e.is_file() and os.path.splitext(e.name)[1].lower() in exts:\n" +
+            "            out.append(e.path)\n" +
+            "    out.sort()\n" +
+            "except Exception:\n" +
+            "    pass\n" +
+            "print(json.dumps(out))\n",
+            root.slideshowPath
+        ]
+        stdout: StdioCollector { id: slideshowImageOut }
+        onExited: function(exitCode) {
+            if (exitCode !== 0 || !root._slideshowPending)
+                return;
+            root._slideshowPending = false;
+            var list = [];
+            try { list = JSON.parse(slideshowImageOut.text || "[]"); } catch (e) { list = []; }
+            if (!list || list.length === 0)
+                return;
+            root._idlePreviewActive = true;
+            previewPopup._startIdlePlayback(list);
+        }
+    }
+
+    // Counts down to the slideshow while the user is idle.
+    Timer {
+        id: idleDelayTimer
+        repeat: false
+        interval: Math.max(5, root.slideshowIdleMinutes * 60) * 1000
+        onTriggered: root._startSlideshow()
+    }
+
+    function _restartIdleTimer() {
+        if (!slideshowEnabled || slideshowPath === "" || root._idlePreviewActive) {
+            idleDelayTimer.stop();
+            return;
+        }
+        idleDelayTimer.interval = Math.max(5, slideshowIdleMinutes * 60) * 1000;
+        idleDelayTimer.restart();
+    }
+
+    function _notifyUserActivity() {
+        if (root._idlePreviewActive) {
+            _stopSlideshow();
+            _restartIdleTimer();
+        } else if (idleDelayTimer.running) {
+            idleDelayTimer.restart();
+        }
+    }
+
+    function _startSlideshow() {
+        if (!slideshowEnabled || slideshowPath === "")
+            return;
+        // Never interrupt an open preview; try again after another interval.
+        if (previewPopup.visible) {
+            _restartIdleTimer();
+            return;
+        }
+        idleDelayTimer.stop();
+        root._slideshowPending = true;
+        if (!slideshowImageProc.running)
+            slideshowImageProc.running = true;
+    }
+
+    function _stopSlideshow() {
+        _slideshowPending = false;
+        if (!root._idlePreviewActive)
+            return;
+        root._idlePreviewActive = false;
+        previewPopup._stopIdlePlayback();
+        _restartIdleTimer();
+    }
+
+    onSlideshowEnabledChanged: {
+        if (!slideshowEnabled)
+            _stopSlideshow();
+        _restartIdleTimer();
+    }
+    onSlideshowPathChanged: {
+        _stopSlideshow();
+        _restartIdleTimer();
+    }
+    onSlideshowIdleMinutesChanged: {
+        if (!root._idlePreviewActive)
+            _restartIdleTimer();
+    }
+
+    // Do not keep showing images over the lock screen.
+    Connections {
+        target: typeof IdleService !== "undefined" ? IdleService : null
+        function onIsShellLockedChanged() {
+            if (target.isShellLocked)
+                root._stopSlideshow();
+        }
+    }
+
     Process {
         id: mountProc
         property string pendingDevice: ""
@@ -5810,6 +6112,13 @@ DesktopPluginComponent {
             mediaPlayer.stop();
             _slideshowRunning = false;
             slideshowTimer.stop();
+            if (_idleMode) {
+                _idleMode = false;
+                _idlePlaylist = [];
+                slideshowTimer.interval = 30000;
+                root._idlePreviewActive = false;
+                root._restartIdleTimer();
+            }
             // Reset text state. Do NOT clear textFileLoader.path — that
             // starts an async load from "" whose onLoadFailed can race with
             // the next onFilePathChanged, corrupting _textContent.
@@ -5886,11 +6195,42 @@ DesktopPluginComponent {
         // (line numbers + Ctrl+S), toggled from the header button.
         property bool _mdEditMode: false
         property bool _slideshowRunning: false
+        // Idle slideshow mode: the popup is opened by the inactivity timer and
+        // plays images from the configured folder instead of the current one.
+        property bool _idleMode: false
+        property var _idlePlaylist: []
+        property int _idleIndex: 0
         property real _transitionProgress: 0
         property bool _effectActive: false
         property string _transitionEffect: "random"
         property string _effectiveTransition: ""
         readonly property var _availableEffects: ["none", "fade", "wipe", "disc", "stripes", "iris bloom", "pixelate", "portal", "wave", "mosaic", "diamond", "glitch", "random"]
+
+        function _startIdlePlayback(list) {
+            if (!list || list.length === 0)
+                return;
+            _idleMode = true;
+            _idlePlaylist = list;
+            _idleIndex = 0;
+            _currentIndex = -1;
+            _transitionEffect = "random";
+            _slideshowRunning = true;
+            slideshowTimer.interval = 5000;
+            filePath = list[0];
+            open();
+            slideshowTimer.start();
+        }
+
+        function _stopIdlePlayback() {
+            if (!_idleMode)
+                return;
+            _idleMode = false;
+            _idlePlaylist = [];
+            _slideshowRunning = false;
+            slideshowTimer.stop();
+            slideshowTimer.interval = 30000;
+            close();
+        }
 
         function _saveTextFile() {
             if (!isText) return;
@@ -5923,6 +6263,14 @@ DesktopPluginComponent {
             repeat: true
             onTriggered: {
                 if (!previewPopup._slideshowRunning) return;
+                if (previewPopup._idleMode) {
+                    if (!previewPopup._idlePlaylist || previewPopup._idlePlaylist.length === 0)
+                        return;
+                    previewPopup._idleIndex = (previewPopup._idleIndex + 1) % previewPopup._idlePlaylist.length;
+                    previewPopup._currentIndex = -1;
+                    previewPopup.filePath = previewPopup._idlePlaylist[previewPopup._idleIndex];
+                    return;
+                }
                 var step = 1;
                 for (var i = previewPopup._currentIndex + step; i < filteredModel.count; i++) {
                     var item = filteredModel.get(i);

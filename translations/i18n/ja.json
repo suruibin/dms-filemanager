@@ -188,5 +188,10 @@
   "No polkit authentication agent, use sudo in a terminal": "polkit認証エージェントがありません。ターミナルでsudoを使用してください",
   "File too large to preview (over 10 MB), open it in an external editor": "ファイルが大きすぎてプレビューできません（10 MB超）。外部エディタで開いてください",
   "Failed to empty trash": "ゴミ箱を空にできませんでした",
-  "Failed to save file": "ファイルの保存に失敗しました"
+  "Failed to save file": "ファイルの保存に失敗しました",
+  "Idle Slideshow": "アイドルスライドショー",
+  "Enable": "有効にする",
+  "Idle Time": "アイドル時間",
+  "Choose Folder": "フォルダーを選択",
+  "Image Folder": "画像フォルダー"
 }

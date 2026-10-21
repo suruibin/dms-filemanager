@@ -188,5 +188,10 @@
   "No polkit authentication agent, use sudo in a terminal": "无 polkit 认证代理，请在终端使用 sudo 删除",
   "File too large to preview (over 10 MB), open it in an external editor": "文件过大（超过 10 MB），请用外部编辑器打开",
   "Failed to empty trash": "清空回收站失败",
-  "Failed to save file": "保存文件失败"
+  "Failed to save file": "保存文件失败",
+  "Idle Slideshow": "空闲幻灯片",
+  "Enable": "启用",
+  "Idle Time": "空闲时长",
+  "Choose Folder": "选择文件夹",
+  "Image Folder": "图片文件夹"
 }

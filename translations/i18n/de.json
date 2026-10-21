@@ -188,5 +188,10 @@
   "No polkit authentication agent, use sudo in a terminal": "Kein Polkit-Authentifizierungsagent, bitte sudo im Terminal verwenden",
   "File too large to preview (over 10 MB), open it in an external editor": "Datei zu groß für die Vorschau (über 10 MB), bitte in einem externen Editor öffnen",
   "Failed to empty trash": "Papierkorb leeren fehlgeschlagen",
-  "Failed to save file": "Datei konnte nicht gespeichert werden"
+  "Failed to save file": "Datei konnte nicht gespeichert werden",
+  "Idle Slideshow": "Leerlauf-Diashow",
+  "Enable": "Aktivieren",
+  "Idle Time": "Leerlaufzeit",
+  "Choose Folder": "Ordner wählen",
+  "Image Folder": "Bilderordner"
 }

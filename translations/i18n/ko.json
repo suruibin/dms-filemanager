@@ -188,5 +188,10 @@
   "No polkit authentication agent, use sudo in a terminal": "polkit 인증 에이전트가 없습니다. 터미널에서 sudo를 사용하세요",
   "File too large to preview (over 10 MB), open it in an external editor": "파일이 너무 커서 미리볼 수 없습니다(10 MB 초과). 외부 편집기로 여세요",
   "Failed to empty trash": "휴지통 비우기 실패",
-  "Failed to save file": "파일 저장 실패"
+  "Failed to save file": "파일 저장 실패",
+  "Idle Slideshow": "유휴 슬라이드쇼",
+  "Enable": "활성화",
+  "Idle Time": "유휴 시간",
+  "Choose Folder": "폴더 선택",
+  "Image Folder": "이미지 폴더"
 }

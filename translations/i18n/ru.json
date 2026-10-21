@@ -188,5 +188,10 @@
   "No polkit authentication agent, use sudo in a terminal": "Нет агента аутентификации polkit, используйте sudo в терминале",
   "File too large to preview (over 10 MB), open it in an external editor": "Файл слишком велик для предпросмотра (более 10 МБ), откройте его во внешнем редакторе",
   "Failed to empty trash": "Не удалось очистить корзину",
-  "Failed to save file": "Не удалось сохранить файл"
+  "Failed to save file": "Не удалось сохранить файл",
+  "Idle Slideshow": "Слайд-шоу при простое",
+  "Enable": "Включить",
+  "Idle Time": "Время простоя",
+  "Choose Folder": "Выбрать папку",
+  "Image Folder": "Папка с изображениями"
 }
