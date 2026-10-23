@@ -238,9 +238,9 @@ DesktopPluginComponent {
     // ── Idle slideshow (screensaver) ─────────────────────────────────────────
     // Plays images from a folder inside the plugin after the configured
     // period of inactivity.
-    property bool slideshowEnabled: false
-    property string slideshowPath: ""
-    property real slideshowIdleMinutes: 5
+    property bool slideshowEnabled: pluginData.slideshowEnabled ?? false
+    property string slideshowPath: pluginData.slideshowPath ?? ""
+    property real slideshowIdleMinutes: pluginData.slideshowIdleMinutes ?? 5
     property bool _slideshowPending: false
     // True while the idle slideshow is driving the normal preview popup.
     property bool _idlePreviewActive: false
@@ -1463,9 +1463,6 @@ DesktopPluginComponent {
     Component.onCompleted: {
         buildFolderDropdownModel();
         _applyPluginLanguage(pluginLanguage);
-        if (pluginData.slideshowEnabled !== undefined) slideshowEnabled = pluginData.slideshowEnabled;
-        if (pluginData.slideshowPath !== undefined) slideshowPath = pluginData.slideshowPath;
-        if (pluginData.slideshowIdleMinutes !== undefined) slideshowIdleMinutes = pluginData.slideshowIdleMinutes;
         _restartIdleTimer();
         // Kick off initial lsblk scan and gvfs mount scan
         Qt.callLater(function() {
@@ -3525,21 +3522,6 @@ DesktopPluginComponent {
                                         onClicked: slideshowFolderDialog.open()
                                     }
                                 }
-
-                                FolderDialog {
-                                    id: slideshowFolderDialog
-                                    title: i18n("Image Folder")
-                                    currentFolder: root.slideshowPath !== ""
-                                        ? ("file://" + root.slideshowPath)
-                                        : Platform.StandardPaths.writableLocation(Platform.StandardPaths.PicturesLocation).toString()
-                                    onAccepted: {
-                                        var p = String(selectedFolder);
-                                        if (p.indexOf("file://") === 0)
-                                            p = decodeURIComponent(p.substring(7));
-                                        root.slideshowPath = p;
-                                        if (pluginService) pluginService.savePluginData(pluginId, "slideshowPath", p);
-                                    }
-                                }
                             }
 
                             // Language switcher — dropdown style
@@ -5064,6 +5046,161 @@ DesktopPluginComponent {
         }
     }
 }
+
+    // In-plugin folder picker for the idle slideshow.
+    // Qt's native FolderDialog needs a real toplevel window and never opens from
+    // this layer-shell surface, so browsing happens inside the plugin itself.
+    Popup {
+        id: slideshowFolderDialog
+        parent: root
+        width: Math.min(360, root.width - 16)
+        height: Math.min(420, root.height - 16)
+        anchors.centerIn: parent
+        padding: 0
+        modal: true
+        dim: false
+        closePolicy: Popup.CloseOnEscape
+
+        property string currentPath: ""
+
+        onOpened: {
+            currentPath = root.slideshowPath !== ""
+                ? root.slideshowPath
+                : Platform.StandardPaths.writableLocation(Platform.StandardPaths.PicturesLocation).toString().replace(/^file:\/\//, "");
+        }
+
+        background: Rectangle {
+            color: root.popupColor !== "" ? root.popupColor : Theme.surfaceContainer
+            radius: Theme.cornerRadius
+            border.color: Theme.withAlpha(Theme.outline, 0.15)
+            border.width: 1
+        }
+
+        contentItem: Column {
+            anchors.fill: parent
+            anchors.margins: Theme.spacingS
+            spacing: Theme.spacingXS
+
+            Row {
+                width: parent.width
+                spacing: 4
+                DankIcon {
+                    name: "drive_file_move"; size: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.surfaceText
+                }
+                StyledText {
+                    // Leave room for the icon, both 26px buttons and the spacing.
+                    width: parent.width - 84
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: i18n("Image Folder")
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.bold: true
+                    color: Theme.surfaceText
+                }
+                Item {
+                    width: 26; height: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    DankIcon { anchors.centerIn: parent; name: "arrow_upward"; size: 16; color: Theme.surfaceVariantText }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var base = slideshowFolderDialog.currentPath.replace(/\/+$/, "");
+                            var idx = base.lastIndexOf("/");
+                            if (idx > 0) slideshowFolderDialog.currentPath = base.substring(0, idx);
+                        }
+                    }
+                }
+                Item {
+                    width: 26; height: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    DankIcon { anchors.centerIn: parent; name: "close"; size: 16; color: Theme.surfaceVariantText }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: slideshowFolderDialog.close()
+                    }
+                }
+            }
+
+            StyledText {
+                width: parent.width
+                text: slideshowFolderDialog.currentPath
+                font.pixelSize: Theme.fontSizeSmall - 2
+                color: Theme.surfaceVariantText
+                elide: Text.ElideMiddle
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.withAlpha(Theme.outline, 0.2)
+            }
+
+            ListView {
+                id: slideshowPickView
+                width: parent.width
+                height: parent.height - y - 34
+                clip: true
+                model: FolderListModel {
+                    id: slideshowPickModel
+                    folder: "file://" + slideshowFolderDialog.currentPath
+                    showDirs: true
+                    showFiles: false
+                    showDotAndDotDot: false
+                    showHidden: false
+                    showDirsFirst: true
+                    sortField: FolderListModel.Name
+                }
+                delegate: Rectangle {
+                    width: slideshowPickView.width
+                    height: 26
+                    radius: 4
+                    color: pickMouse.containsMouse ? Theme.withAlpha(Theme.primary, 0.1) : "transparent"
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        spacing: 6
+                        DankIcon {
+                            name: "folder"; size: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Theme.primary
+                        }
+                        StyledText {
+                            width: parent.width - 24
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: fileName
+                            font.pixelSize: Theme.fontSizeSmall - 2
+                            color: Theme.surfaceText
+                            elide: Text.ElideRight
+                        }
+                    }
+                    MouseArea {
+                        id: pickMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: slideshowFolderDialog.currentPath = decodeURIComponent(String(filePath).replace(/^file:\/\//, ""))
+                    }
+                }
+            }
+
+            DankButton {
+                width: parent.width
+                text: i18n("Use This Folder")
+                buttonHeight: 28
+                backgroundColor: Theme.primary
+                textColor: Theme.onPrimary
+                onClicked: {
+                    root.slideshowPath = slideshowFolderDialog.currentPath;
+                    if (pluginService)
+                        pluginService.savePluginData(pluginId, "slideshowPath", root.slideshowPath);
+                    slideshowFolderDialog.close();
+                }
+            }
+        }
+    }
 
     // Drive list popup (opened from folderDropdown "Drives" entry)
     Popup {
