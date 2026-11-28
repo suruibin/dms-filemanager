@@ -514,6 +514,45 @@ PluginSettings {
     }
 
     SettingsCard {
+        SectionTitle {
+            text: i18n("Startup Location")
+            icon: "folder_open"
+        }
+
+        ToggleSettingPlus {
+            id: rememberLastFolder
+            settingKey: "rememberLastFolder"
+            label: i18n("Remember Last Location")
+            description: i18n("Reopen the folder you were in last time")
+            defaultValue: true
+        }
+
+        Separator {}
+
+        Column {
+            width: parent.width
+            spacing: 4
+            opacity: rememberLastFolder.value ? 0.5 : 1
+
+            StyledText {
+                width: parent.width
+                text: i18n("Startup Folder")
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.surfaceVariantText
+            }
+
+            TextField {
+                id: startupFolderField
+                width: parent.width
+                enabled: !rememberLastFolder.value
+                placeholderText: "/home/user"
+                Component.onCompleted: text = root.loadValue("startupFolderPath", "")
+                onEditingFinished: root.saveValue("startupFolderPath", text.trim())
+            }
+        }
+    }
+
+    SettingsCard {
         SectionTitle { 
             id: usageTitle
             text: i18n("Usage Guide")
