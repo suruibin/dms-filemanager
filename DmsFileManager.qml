@@ -22,6 +22,11 @@ DesktopPluginComponent {
     property bool acceptsKeyboardFocus: true
     property bool _previewBusy: false
 
+    // DesktopWidgetContent assigns instanceId/instanceData *after* creating us,
+    // so the first evaluation of targetFolderUrl falls back to "home". Once the
+    // real instance config arrives, re-apply it to the view.
+    onPluginDataChanged: Qt.callLater(root.refreshCurrentFolder)
+
     // In-plugin notification pill (empty trash progress/result etc.)
     property string _inlineToastText: ""
     property bool _inlineToastError: false
@@ -247,7 +252,52 @@ DesktopPluginComponent {
     property bool _idleWatcherUnavailable: false
     property bool _idleWatcherReady: false
 
+    // ── Startup location ──────────────────────────────────────────────────────
+    // A file manager is most useful when it comes back to where you left it, so
+    // `lastFolderPath` is written on every navigation.  Users who prefer a fixed
+    // start directory can turn `rememberLastFolder` off and set
+    // `startupFolderPath` in the plugin settings.
+    property bool rememberLastFolder: pluginData.rememberLastFolder ?? true
+    property string startupFolderPath: pluginData.startupFolderPath ?? ""
+    property string lastFolderPath: pluginData.lastFolderPath ?? ""
+    // Session-only: where the user navigated to during *this* run. It is never
+    // persisted, so on the next start the launch folder (remembered folder, or
+    // the fixed startup folder when remembering is off) applies again.
+    property string sessionFolderPath: ""
+    onRememberLastFolderChanged: root.sessionFolderPath = ""
+    onStartupFolderPathChanged: root.sessionFolderPath = ""
+
+    function folderPathToUrl(path) {
+        let p = String(path ?? "").trim();
+        if (p === "")
+            return "";
+        if (p.startsWith("file://"))
+            return p;
+        if (p.startsWith("~/"))
+            return Platform.StandardPaths.writableLocation(Platform.StandardPaths.HomeLocation).toString() + p.substring(1);
+        return "file://" + p;
+    }
+
     readonly property string targetFolderUrl: {
+        // 0) navigation done in this session wins over the launch folder
+        if (sessionFolderPath.trim() !== "") {
+            const session = folderPathToUrl(sessionFolderPath);
+            if (session !== "")
+                return session;
+        }
+        // 1) remember last visited folder (default)
+        if (rememberLastFolder && lastFolderPath.trim() !== "") {
+            const restored = folderPathToUrl(lastFolderPath);
+            if (restored !== "")
+                return restored;
+        }
+        // 2) explicit startup folder when "remember" is switched off
+        if (!rememberLastFolder && startupFolderPath.trim() !== "") {
+            const startup = folderPathToUrl(startupFolderPath);
+            if (startup !== "")
+                return startup;
+        }
+        // 3) legacy behaviour: standard folder chosen from the dropdown
         switch (folderType) {
             case "home":
                 return Platform.StandardPaths.writableLocation(Platform.StandardPaths.HomeLocation).toString();
@@ -278,7 +328,50 @@ DesktopPluginComponent {
         }
     }
 
+    // Which sidebar entry matches the folder that is actually shown?  `folderType`
+    // alone is stale (it is persisted from the last navigation), so derive the
+    // key from the rendered URL instead.
+    readonly property string currentFolderKey: {
+        const cur = root._cleanPath(String(root.targetFolderUrl));
+        if (cur === "")
+            return "custom";
+        if (cur === "/")
+            return "root";
+        const keys = ["home", "desktop", "downloads", "music", "pictures", "videos", "documents", "trash"];
+        for (let i = 0; i < keys.length; ++i) {
+            const std = root._cleanPath(root.resolveStandardFolderPath(keys[i]));
+            if (std !== "" && std === cur)
+                return keys[i];
+        }
+        return "custom";
+    }
+
+    function folderBaseName(path) {
+        const clean = String(path ?? "").trim().replace(/^file:\/\//, "").replace(/\/+$/, "");
+        if (clean === "")
+            return "";
+        const last = clean.split("/").pop();
+        return last || "/";
+    }
+
     property string folderDisplayName: {
+        // The header must describe the folder that is actually shown, not the
+        // legacy `folderType` value it was restored from.
+        if (sessionFolderPath.trim() !== "") {
+            const sessionName = folderBaseName(sessionFolderPath);
+            if (sessionName !== "")
+                return sessionName;
+        }
+        if (rememberLastFolder && lastFolderPath.trim() !== "") {
+            const last = folderBaseName(lastFolderPath);
+            if (last !== "")
+                return last;
+        }
+        if (!rememberLastFolder && startupFolderPath.trim() !== "") {
+            const start = folderBaseName(startupFolderPath);
+            if (start !== "")
+                return start;
+        }
         switch (folderType) {
             case "home": {
                 var homePath = Platform.StandardPaths.writableLocation(Platform.StandardPaths.HomeLocation).toString();
@@ -863,9 +956,15 @@ DesktopPluginComponent {
     // Refresh the current folder view
     function refreshCurrentFolder() {
         var url = root.targetFolderUrl;
-        if (url) {
-            folderModel.folder = Qt.resolvedUrl(url);
-        }
+        if (!url)
+            return;
+        // A plain assignment permanently breaks the declarative binding
+        // `folder: root.targetFolderUrl` on the model. Re-establish it right
+        // after forcing the rescan, otherwise the view stays pinned to whatever
+        // folder was current when this ran (e.g. "home" at startup, before
+        // pluginData has arrived).
+        folderModel.folder = Qt.resolvedUrl(url);
+        folderModel.folder = Qt.binding(() => Qt.resolvedUrl(root.targetFolderUrl));
     }
 
     function dragMimeData(filePath) {
@@ -922,14 +1021,25 @@ DesktopPluginComponent {
             root.folderHistory = hist;
             root.forwardHistory = [];
         }
-        let url = cleanPath.startsWith("file://") ? cleanPath : "file://" + cleanPath;
-        folderModel.folder = Qt.resolvedUrl(url);
         if (pluginService) {
             pluginService.savePluginData(pluginId, "customFolderPath", cleanPath);
             pluginService.savePluginData(pluginId, "folderType", "custom");
+            // Separate key so "restore last location" keeps working for any
+            // path (a mounted drive, /mnt/..., a random directory), not only
+            // for the standard folders the dropdown knows about.  Only persist
+            // it while "remember last location" is on; otherwise the startup
+            // folder must win on the next start.
+            if (root.rememberLastFolder)
+                pluginService.savePluginData(pluginId, "lastFolderPath", cleanPath);
         }
         root.customFolderPath = cleanPath;
         root.folderType = "custom";
+        if (root.rememberLastFolder)
+            root.lastFolderPath = cleanPath;
+        root.sessionFolderPath = cleanPath;
+        // State first, model second: refreshCurrentFolder() drives the view
+        // through the binding instead of assigning folderModel.folder here.
+        root.refreshCurrentFolder();
         buildFolderDropdownModel();
     }
 
@@ -946,14 +1056,18 @@ DesktopPluginComponent {
             root.forwardHistory = fwd;
             let prev = hist.pop();
             root.folderHistory = hist;
-            let url = prev.startsWith("file://") ? prev : "file://" + prev;
-            folderModel.folder = url;
             if (pluginService) {
                 pluginService.savePluginData(pluginId, "customFolderPath", prev);
                 pluginService.savePluginData(pluginId, "folderType", "custom");
+                if (root.rememberLastFolder)
+                    pluginService.savePluginData(pluginId, "lastFolderPath", prev);
             }
             root.customFolderPath = prev;
             root.folderType = "custom";
+            if (root.rememberLastFolder)
+                root.lastFolderPath = prev;
+            root.sessionFolderPath = prev;
+            root.refreshCurrentFolder();
             buildFolderDropdownModel();
         }
     }
@@ -971,14 +1085,18 @@ DesktopPluginComponent {
             root.folderHistory = hist;
             let next = fwd.pop();
             root.forwardHistory = fwd;
-            let url = next.startsWith("file://") ? next : "file://" + next;
-            folderModel.folder = url;
             if (pluginService) {
                 pluginService.savePluginData(pluginId, "customFolderPath", next);
                 pluginService.savePluginData(pluginId, "folderType", "custom");
+                if (root.rememberLastFolder)
+                    pluginService.savePluginData(pluginId, "lastFolderPath", next);
             }
             root.customFolderPath = next;
             root.folderType = "custom";
+            if (root.rememberLastFolder)
+                root.lastFolderPath = next;
+            root.sessionFolderPath = next;
+            root.refreshCurrentFolder();
             buildFolderDropdownModel();
         }
     }
@@ -4768,7 +4886,10 @@ DesktopPluginComponent {
                          readonly property bool isSeparator: modelData.value === "separator"
                         readonly property bool isPinned: modelData.value === "pinned" || modelData.value === "bookmark"
                         readonly property bool isCustom: modelData.value === "custom"
-                        readonly property bool isActiveDrive: modelData.value === "drive" && root.customFolderPath && modelData.path && (root.customFolderPath === modelData.path || root.customFolderPath.startsWith(modelData.path + "/"))
+                        readonly property bool isActiveDrive: modelData.value === "drive" && modelData.path && (function() {
+                            const cur = root._cleanPath(String(root.targetFolderUrl));
+                            return cur === modelData.path || cur.startsWith(modelData.path + "/");
+                        })()
 
                         // Separator line
                         Rectangle {
@@ -4793,19 +4914,19 @@ DesktopPluginComponent {
                             DankIcon {
                                 name: modelData.icon || "folder"
                                 size: 14
-                                color: isPinned ? Theme.primary : ((root.folderType === modelData.value || isActiveDrive || (modelData.value === "drives" && root._isOnDrive)) ? Theme.primary : Theme.surfaceText)
+                                color: isPinned ? Theme.primary : ((root.currentFolderKey === modelData.value || isActiveDrive || (modelData.value === "drives" && root._isOnDrive)) ? Theme.primary : Theme.surfaceText)
                                 anchors.verticalCenter: parent.verticalCenter
                             }
 
                             StyledText {
                                 text: modelData.label
                                 font.pixelSize: Theme.fontSizeSmall
-                                font.bold: isPinned || (root.folderType === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive)
+                                font.bold: isPinned || (root.currentFolderKey === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive)
                                 // "File Name Color" overrides every sidebar label; when
                                 // unset the pinned / active-folder highlights apply.
                                 color: root.nameColor !== ""
                                     ? root.nameColor
-                                    : (isPinned ? Theme.primary : ((root.folderType === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive) ? root.folderColor : Theme.surfaceText))
+                                    : (isPinned ? Theme.primary : ((root.currentFolderKey === modelData.value && !isCustom) || isActiveDrive || (modelData.value === "drives" && root._isOnDrive) ? root.folderColor : Theme.surfaceText))
                                 anchors.verticalCenter: parent.verticalCenter
                                 elide: Text.ElideRight
                                 width: parent.width - (modelData.value === "favorite" || modelData.value === "bookmark" ? 25 : modelData.value === "trash" ? 40 : (modelData.value === "drive" && modelData.mounted) ? 25 : 0) - Theme.spacingS
@@ -5028,7 +5149,7 @@ DesktopPluginComponent {
                                     root.showInlineToast(i18n("Failed to empty trash") + (out && out.trim() ? ": " + out.trim() : ""), true);
                                 else
                                     root.showInlineToast(i18n("Trash emptied"), false);
-                                folderModel.folder = Qt.resolvedUrl(root.targetFolderUrl);
+                                root.refreshCurrentFolder();
                             }, 0, Proc.noTimeout);
                             emptyTrashConfirm.close();
                         }
