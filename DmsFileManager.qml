@@ -828,6 +828,36 @@ DesktopPluginComponent {
         Qt.callLater(() => { root.renamingFilePath = ""; });
     }
 
+    // Launch a file with the application registered for its content type.
+    // `gio open` is not used here: GIO resolves a local file URI through the
+    // x-scheme-handler/file handler, which on some desktops (e.g. DMS) is an
+    // app chooser such as dms-open.desktop — the browser would pop up a picker
+    // instead of opening the file. Resolve content type -> default app ->
+    // `gio launch` and only fall back to the chooser when nothing is registered.
+    function openWithDefaultApp(filePath) {
+        const clean = root._cleanPath(filePath);
+        const script = [
+            'f="$1"',
+            'mime=$(xdg-mime query filetype "$f" 2>/dev/null) || exit 2',
+            '[ -n "$mime" ] || exit 2',
+            'id=$(xdg-mime query default "$mime" 2>/dev/null) || exit 3',
+            '[ -n "$id" ] || exit 3',
+            'IFS=:',
+            'for base in "$HOME/.local/share" $XDG_DATA_DIRS; do',
+            '  if [ -f "$base/applications/$id" ]; then',
+            '    exec gio launch "$base/applications/$id" "$f"',
+            '  fi',
+            'done',
+            'exit 4'
+        ].join('\n');
+        Proc.runCommand("openDefault-" + Math.random(), ["bash", "-c", script, "open-default", clean], function(_out, code) {
+            if (code !== 0) {
+                // No default handler: let the desktop's app chooser decide.
+                Quickshell.execDetached(["dms", "open", clean]);
+            }
+        });
+    }
+
     // Wrapper for file execution — avoids needing Quickshell import in delegates
     function execFile(filePath) {
         let clean = root._cleanPath(filePath);
@@ -836,22 +866,14 @@ DesktopPluginComponent {
             return;
         }
         // Check if file has execute permission; if so run directly,
-        // otherwise use gio open (for documents like .pdf, .txt etc.)
+        // otherwise open it with the default application for its type.
         Proc.runCommand("execCheck-" + Math.random(), ["sh", "-c",
             "test -x " + _shellQuote(clean) + " && echo EXEC || echo NOTEXEC"
         ], function(out) {
             if (String(out).trim() === "EXEC") {
                 Quickshell.execDetached([clean]);
             } else {
-                Proc.runCommand("gioOpen-" + Math.random(), ["sh", "-c",
-                    "gio open " + _shellQuote(clean) + " 2>&1"
-                ], function(out2, code) {
-                    if (code !== 0) {
-                        var err = out2 && out2.trim() ? out2.trim() : "";
-                        if (err.length > 120) err = err.substring(0, 120) + "…";
-                        ToastService.showToast(i18n("Failed to open file") + (err ? ": " + err : ""), ToastService.levelError);
-                    }
-                });
+                root.openWithDefaultApp(clean);
             }
         });
     }
