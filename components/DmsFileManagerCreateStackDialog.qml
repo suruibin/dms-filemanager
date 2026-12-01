@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.Common
 import qs.Widgets
 import qs.Services
+import qs.DCommon.Widgets
 import "../dms-common"
 
 Popup {
@@ -107,7 +108,7 @@ Popup {
                 width: parent.width
                 spacing: Theme.spacingS
 
-                DankTextField {
+                DTextField {
                     id: stackNameField
                     width: parent.width
                     placeholderText: i18n("Stack name...")
@@ -125,14 +126,14 @@ Popup {
                 spacing: Theme.spacingS
                 layoutDirection: Qt.RightToLeft
 
-                DankButton {
+                DButton {
                     text: i18n("Create")
                     backgroundColor: Theme.primary
                     textColor: Theme.primaryText
                     onClicked: createStackDialog.performCreate()
                 }
 
-                DankButton {
+                DButton {
                     text: i18n("Cancel")
                     backgroundColor: Theme.surfaceContainerHigh
                     textColor: Theme.surfaceText

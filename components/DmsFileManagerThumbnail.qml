@@ -3,6 +3,7 @@ import Quickshell
 import qs.Common
 import qs.Widgets
 import qs.Services
+import qs.DCommon.Widgets
 import "../dms-common"
 
 Item {
@@ -25,7 +26,7 @@ Item {
     property string artSource: ""
     property bool showThumbnail: (isImage || isAudio || isPDF || isVideo || root.appIcon !== "") && !isDir && artSource !== "failed"
 
-    DankIcon {
+    DIcon {
         anchors.centerIn: parent
         name: root.iconName
         size: parent.width * 0.8

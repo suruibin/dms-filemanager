@@ -13,6 +13,7 @@ import qs.Services
 import qs.Modules.Plugins
 import QtQuick.Dialogs
 import QtMultimedia
+import qs.DCommon.Widgets
 import "./dms-common"
 import "./components"
 
@@ -2403,7 +2404,7 @@ DesktopPluginComponent {
                     }
                 ]
 
-                DankIcon {
+                DIcon {
                     anchors.centerIn: parent
                     name: "menu"
                     size: 16
@@ -2444,7 +2445,7 @@ DesktopPluginComponent {
                     root.navigateToFolder(homeUrl);
                 }
 
-                DankIcon {
+                DIcon {
                     anchors.centerIn: parent
                     name: "home"
                     size: 18
@@ -2490,13 +2491,13 @@ DesktopPluginComponent {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.spacingXS
                     visible: !root.folderPathEditMode
-                    DankIcon { name: "folder_open"; size: 16; color: folderSelectorBtn.containsMouse ? Theme.primary : Theme.surfaceText; opacity: folderSelectorBtn.containsMouse ? 1.0 : 0.8; anchors.verticalCenter: parent.verticalCenter }
+                    DIcon { name: "folder_open"; size: 16; color: folderSelectorBtn.containsMouse ? Theme.primary : Theme.surfaceText; opacity: folderSelectorBtn.containsMouse ? 1.0 : 0.8; anchors.verticalCenter: parent.verticalCenter }
                     StyledText {
                         text: root.showFullPath ? root.targetFolderUrl.replace("file://", "") : root.folderDisplayName; font.pixelSize: Theme.fontSizeSmall; font.bold: true; color: folderSelectorBtn.containsMouse ? Theme.primary : Theme.surfaceText; opacity: folderSelectorBtn.containsMouse ? 1.0 : 0.8; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideMiddle
                         // Cap the label so the file status after it isn't pushed to the far right
                         width: Math.min(implicitWidth, Math.max(120, root.width * 0.4))
                     }
-                    DankIcon { name: "arrow_drop_down"; size: 12; color: folderSelectorBtn.containsMouse ? Theme.primary : Theme.surfaceText; opacity: folderSelectorBtn.containsMouse ? 1.0 : 0.6; anchors.verticalCenter: parent.verticalCenter }
+                    DIcon { name: "arrow_drop_down"; size: 12; color: folderSelectorBtn.containsMouse ? Theme.primary : Theme.surfaceText; opacity: folderSelectorBtn.containsMouse ? 1.0 : 0.6; anchors.verticalCenter: parent.verticalCenter }
                 }
 
                 TextInput {
@@ -2676,7 +2677,7 @@ DesktopPluginComponent {
                 onClicked: root.goBackFolder()
                 z: 5
 
-                DankIcon {
+                DIcon {
                     anchors.centerIn: parent
                     name: "arrow_back"
                     size: 16
@@ -2725,7 +2726,7 @@ DesktopPluginComponent {
 
                         Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutQuad } }
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "arrow_upward"
                             size: 16
@@ -2771,7 +2772,7 @@ DesktopPluginComponent {
                             }
                         }
 
-                        DankIcon {
+                        DIcon {
                             id: headerSearchIcon
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
@@ -2832,7 +2833,7 @@ DesktopPluginComponent {
                             cursorShape: Qt.PointingHandCursor
                             hoverEnabled: true
                             
-                            DankIcon {
+                            DIcon {
                                 anchors.centerIn: parent
                                 name: "close"
                                 size: 10
@@ -2865,7 +2866,7 @@ DesktopPluginComponent {
                             Quickshell.execDetached(["xdg-terminal-exec", "--dir=" + dir]);
                         }
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "terminal"
                             size: 16
@@ -2883,7 +2884,7 @@ DesktopPluginComponent {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: viewModeDropdown.visible ? viewModeDropdown.close() : viewModeDropdown.open()
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: root.viewMode === "grid" ? "grid_view"
                                 : root.viewMode === "list" ? "view_list"
@@ -2941,7 +2942,7 @@ DesktopPluginComponent {
                                             anchors.verticalCenter: parent.verticalCenter
                                             spacing: Theme.spacingS
 
-                                            DankIcon {
+                                            DIcon {
                                                 name: modelData.icon
                                                 size: 14
                                                 color: root.viewMode === modelData.value ? Theme.primary : Theme.surfaceText
@@ -2984,7 +2985,7 @@ DesktopPluginComponent {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: createDropdown.open()
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "add"
                             size: 16
@@ -3002,7 +3003,7 @@ DesktopPluginComponent {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: filterDropdown.open()
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "filter_list"
                             size: 16
@@ -3020,7 +3021,7 @@ DesktopPluginComponent {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: sortByDropdown.open()
  
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: {
                                 switch (root.sortBy) {
@@ -3057,7 +3058,7 @@ DesktopPluginComponent {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: settingsDropdown.visible ? settingsDropdown.close() : settingsDropdown.open()
 
-                    DankIcon {
+                    DIcon {
                         anchors.centerIn: parent
                         name: "settings"
                         size: 16
@@ -3162,7 +3163,7 @@ DesktopPluginComponent {
                                             PopoutService.openSettingsWithTab("desktop_widgets");
                                         }
 
-                                        DankIcon {
+                                        DIcon {
                                             anchors.centerIn: parent
                                             name: "widgets"
                                             size: 13
@@ -3185,7 +3186,7 @@ DesktopPluginComponent {
                             Row { width: parent.width; height: 24; spacing: Theme.spacingS
                                 StyledText { text: i18n("Header"); font.pixelSize: Theme.fontSizeSmall - 1; color: Theme.surfaceVariantText; width: 50; anchors.verticalCenter: parent.verticalCenter }
                                 Item { width: 40; height: parent.height; anchors.verticalCenter: parent.verticalCenter
-                                    DankIcon {
+                                    DIcon {
                                         anchors.centerIn: parent; name: root.showHeader ? "toggle_on" : "toggle_off"; size: 24
                                         color: root.showHeader ? Theme.primary : Theme.surfaceVariantText
                                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -3500,7 +3501,7 @@ DesktopPluginComponent {
                                         anchors.leftMargin: 6
                                         anchors.rightMargin: 6
                                         spacing: 4
-                                        DankIcon {
+                                        DIcon {
                                             name: "folder"; size: 13
                                             color: Theme.surfaceVariantText
                                             anchors.verticalCenter: parent.verticalCenter
@@ -3588,7 +3589,7 @@ DesktopPluginComponent {
                                                 elide: Text.ElideRight
                                             }
 
-                                            DankIcon {
+                                            DIcon {
                                                 name: langSection.langListOpen ? "expand_less" : "expand_more"
                                                 size: 16
                                                 color: Theme.surfaceVariantText
@@ -3919,7 +3920,7 @@ DesktopPluginComponent {
                     visible: filteredModel.count === 0 && folderModel.status === FolderListModel.Ready
                     width: parent.width * 0.8
 
-                    DankIcon {
+                    DIcon {
                         name: folderModel.count === 0 ? "folder_open" : "search_off"
                         size: 48
                         color: Theme.surfaceText
@@ -3981,7 +3982,7 @@ DesktopPluginComponent {
                             anchors.centerIn: parent
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: "download"
                                 size: 48
                                 color: Theme.primary
@@ -4020,7 +4021,7 @@ DesktopPluginComponent {
                         anchors.centerIn: parent
                         spacing: Theme.spacingS
 
-                        DankIcon {
+                        DIcon {
                             anchors.verticalCenter: parent.verticalCenter
                             name: root._inlineToastError ? "error" : "check_circle"
                             size: 16
@@ -4332,7 +4333,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: modelData.actionName === "favorite"
                                     ? (root.favoritePaths.indexOf(quickMenu.currentPath) !== -1 ? "star" : "star_outline")
                                     : (modelData.actionName === "pin"
@@ -4358,7 +4359,7 @@ DesktopPluginComponent {
                             }
 
                             // Green check feedback for copy-path actions
-                            DankIcon {
+                            DIcon {
                                 name: "check_circle"
                                 size: 14
                                 color: Theme.success
@@ -4449,7 +4450,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: modelData.icon || ""
                                 size: 16
                                 color: modelData.dangerous && trashMenuArea.containsMouse ? Theme.error : Theme.surfaceText
@@ -4559,7 +4560,7 @@ DesktopPluginComponent {
                     spacing: Theme.spacingS
                     layoutDirection: Qt.RightToLeft
 
-                    DankButton {
+                    DButton {
                         text: i18n("Overwrite All")
                         backgroundColor: Theme.primary
                         textColor: Theme.primaryText
@@ -4569,7 +4570,7 @@ DesktopPluginComponent {
                         }
                     }
 
-                    DankButton {
+                    DButton {
                         text: i18n("Skip")
                         backgroundColor: Theme.surfaceContainerHigh
                         textColor: Theme.surfaceText
@@ -4579,7 +4580,7 @@ DesktopPluginComponent {
                         }
                     }
 
-                    DankButton {
+                    DButton {
                         text: i18n("Cancel")
                         backgroundColor: Theme.surfaceContainerHigh
                         textColor: Theme.surfaceText
@@ -4790,7 +4791,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: modelData.icon || "folder"
                                 size: 14
                                 color: isPinned ? Theme.primary : ((root.folderType === modelData.value || isActiveDrive || (modelData.value === "drives" && root._isOnDrive)) ? Theme.primary : Theme.surfaceText)
@@ -5015,7 +5016,7 @@ DesktopPluginComponent {
                     spacing: Theme.spacingS
                     layoutDirection: Qt.RightToLeft
 
-                    DankButton {
+                    DButton {
                         text: i18n("Empty")
                         buttonHeight: 28
                         backgroundColor: Theme.error
@@ -5034,7 +5035,7 @@ DesktopPluginComponent {
                         }
                     }
 
-                    DankButton {
+                    DButton {
                         text: i18n("Cancel")
                         buttonHeight: 28
                         backgroundColor: Theme.surfaceContainerHigh
@@ -5084,7 +5085,7 @@ DesktopPluginComponent {
             Row {
                 width: parent.width
                 spacing: 4
-                DankIcon {
+                DIcon {
                     name: "drive_file_move"; size: 16
                     anchors.verticalCenter: parent.verticalCenter
                     color: Theme.surfaceText
@@ -5101,7 +5102,7 @@ DesktopPluginComponent {
                 Item {
                     width: 26; height: 26
                     anchors.verticalCenter: parent.verticalCenter
-                    DankIcon { anchors.centerIn: parent; name: "arrow_upward"; size: 16; color: Theme.surfaceVariantText }
+                    DIcon { anchors.centerIn: parent; name: "arrow_upward"; size: 16; color: Theme.surfaceVariantText }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
@@ -5115,7 +5116,7 @@ DesktopPluginComponent {
                 Item {
                     width: 26; height: 26
                     anchors.verticalCenter: parent.verticalCenter
-                    DankIcon { anchors.centerIn: parent; name: "close"; size: 16; color: Theme.surfaceVariantText }
+                    DIcon { anchors.centerIn: parent; name: "close"; size: 16; color: Theme.surfaceVariantText }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
@@ -5162,7 +5163,7 @@ DesktopPluginComponent {
                         anchors.fill: parent
                         anchors.leftMargin: 6
                         spacing: 6
-                        DankIcon {
+                        DIcon {
                             name: "folder"; size: 14
                             anchors.verticalCenter: parent.verticalCenter
                             color: Theme.primary
@@ -5186,7 +5187,7 @@ DesktopPluginComponent {
                 }
             }
 
-            DankButton {
+            DButton {
                 width: parent.width
                 text: i18n("Use This Folder")
                 buttonHeight: 28
@@ -5278,7 +5279,7 @@ DesktopPluginComponent {
                             : modelData.size
 
                     // Icon — left side
-                    DankIcon {
+                    DIcon {
                         id: driveDelIcon
                         x: Theme.spacingS
                         anchors.verticalCenter: parent.verticalCenter
@@ -5404,7 +5405,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: modelData.icon
                                 size: 14
                                 color: Theme.surfaceText
@@ -5489,7 +5490,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: modelData.icon
                                 size: 14
                                 color: root.sortBy === modelData.value ? Theme.primary : Theme.surfaceText
@@ -5580,7 +5581,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
  
-                            DankIcon {
+                            DIcon {
                                 name: modelData.icon
                                 size: 12
                                 color: root.filterType === modelData.value ? Theme.primary : Theme.surfaceText
@@ -5640,7 +5641,7 @@ DesktopPluginComponent {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Theme.spacingS
 
-                            DankIcon {
+                            DIcon {
                                 name: modelData.icon
                                 size: 12
                                 color: root.filterTime === modelData.value ? Theme.primary : Theme.surfaceText
@@ -5688,7 +5689,7 @@ DesktopPluginComponent {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: Theme.spacingS
 
-                        DankIcon {
+                        DIcon {
                             name: root.showHidden ? "visibility" : "visibility_off"
                             size: 14
                             color: root.showHidden ? Theme.primary : Theme.surfaceText
@@ -7304,7 +7305,7 @@ DesktopPluginComponent {
                        : Theme.withAlpha(Theme.surfaceContainerHigh, 0.7)
                 Behavior on color { ColorAnimation { duration: 120 } }
 
-                DankIcon {
+                DIcon {
                     anchors.centerIn: parent
                     name: previewPopup._mdEditMode ? "visibility" : "edit"
                     size: 15
@@ -7492,7 +7493,7 @@ DesktopPluginComponent {
                     anchors.leftMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
-                    DankIcon {
+                    DIcon {
                         name: modelData.isDir ? "folder" : "description"
                         size: 14
                         anchors.verticalCenter: parent.verticalCenter
@@ -7669,7 +7670,7 @@ DesktopPluginComponent {
             anchors.centerIn: parent
             spacing: Theme.spacingS
 
-            DankIcon {
+            DIcon {
                 anchors.verticalCenter: parent.verticalCenter
                 name: root.pastePhase === "running" ? "sync"
                     : root.pastePhase === "failed" ? "error"
@@ -7754,7 +7755,7 @@ DesktopPluginComponent {
                 hoverEnabled: true
                 onClicked: root.cancelPaste()
 
-                DankIcon {
+                DIcon {
                     anchors.centerIn: parent
                     name: "close"
                     size: 14
