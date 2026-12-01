@@ -6,6 +6,7 @@ import Quickshell.Io
 import qs.Common
 import qs.Widgets
 import qs.Services
+import qs.DCommon.Widgets
 import "../dms-common"
 
 Popup {
@@ -172,7 +173,7 @@ Popup {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
 
-                    DankIcon {
+                    DIcon {
                         anchors.centerIn: parent
                         name: "close"
                         size: 16
@@ -260,7 +261,7 @@ Popup {
                 Column {
                     spacing: Theme.spacingS
                     
-                    DankTextField {
+                    DTextField {
                         id: searchField
                         width: parent.width
                         placeholderText: i18n("Search apps...")
@@ -304,7 +305,7 @@ Popup {
                                         asynchronous: true
                                     }
                                     
-                                    DankIcon {
+                                    DIcon {
                                         name: "widgets"
                                         size: 36
                                         anchors.verticalCenter: parent.verticalCenter
@@ -378,21 +379,21 @@ Popup {
                 Column {
                     spacing: Theme.spacingS
 
-                    DankTextField {
+                    DTextField {
                         id: nameField
                         width: parent.width
                         placeholderText: i18n("App name...")
                         onAccepted: execField.forceActiveFocus()
                     }
 
-                    DankTextField {
+                    DTextField {
                         id: execField
                         width: parent.width
                         placeholderText: i18n("Command...")
                         onAccepted: iconField.forceActiveFocus()
                     }
 
-                    DankTextField {
+                    DTextField {
                         id: iconField
                         width: parent.width
                         placeholderText: i18n("Icon (optional)...")
@@ -406,14 +407,14 @@ Popup {
                         spacing: Theme.spacingS
                         layoutDirection: Qt.RightToLeft
 
-                        DankButton {
+                        DButton {
                             text: i18n("Create")
                             backgroundColor: Theme.primary
                             textColor: Theme.primaryText
                             onClicked: createAppDialog.performCreate()
                         }
 
-                        DankButton {
+                        DButton {
                             text: i18n("Cancel")
                             backgroundColor: Theme.surfaceContainerHigh
                             textColor: Theme.surfaceText

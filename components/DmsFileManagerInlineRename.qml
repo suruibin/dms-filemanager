@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell.Io
 import qs.Common
 import qs.Widgets
+import qs.DCommon.Widgets
 
 // In-place filename editor used by the FolderView item delegates. It replaces
 // an item's name label while the user renames it. Emits accepted() with the
@@ -105,7 +106,7 @@ FocusScope {
     Keys.onUpPressed: event => event.accepted = true
     Keys.onDownPressed: event => event.accepted = true
 
-    DankTextField {
+    DTextField {
         id: field
 
         anchors.fill: parent

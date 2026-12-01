@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell.Io
 import qs.Common
 import qs.Widgets
+import qs.DCommon.Widgets
 import "../dms-common"
 
 Popup {
@@ -104,7 +105,7 @@ Popup {
             anchors.margins: Theme.spacingM
             spacing: Theme.spacingS
 
-            DankTextField {
+            DTextField {
                 id: renameField
                 width: parent.width
                 height: 30
@@ -122,7 +123,7 @@ Popup {
                 spacing: Theme.spacingS
                 layoutDirection: Qt.RightToLeft
 
-                DankButton {
+                DButton {
                     text: i18n("Rename")
                     buttonHeight: 24
                     backgroundColor: Theme.primary
@@ -130,7 +131,7 @@ Popup {
                     onClicked: renameDialog.performRename()
                 }
 
-                DankButton {
+                DButton {
                     text: i18n("Cancel")
                     buttonHeight: 24
                     backgroundColor: Theme.surfaceContainerHigh

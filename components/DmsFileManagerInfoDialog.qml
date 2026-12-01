@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.Common
 import qs.Widgets
 import qs.Services
+import qs.DCommon.Widgets
 import "../dms-common"
 
 Popup {
@@ -108,7 +109,7 @@ Popup {
                 width: parent.width
                 spacing: Theme.spacingS
 
-                DankIcon {
+                DIcon {
                     name: infoDialog.isDir ? "folder" : "description"
                     size: 28
                     color: Theme.primary
@@ -209,7 +210,7 @@ Popup {
                     }
 
                     // Green check after copying (stays visible until dialog reopens)
-                    DankIcon {
+                    DIcon {
                         id: pathCheck
                         name: "check_circle"
                         size: 16

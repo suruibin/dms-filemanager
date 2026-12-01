@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.Common
 import qs.Widgets
 import qs.Services
+import qs.DCommon.Widgets
 import "../dms-common"
 
 Popup {
@@ -176,7 +177,7 @@ Popup {
                 width: parent.width
                 spacing: Theme.spacingS
 
-                DankTextField {
+                DTextField {
                     id: createField
                     width: parent.width
                     placeholderText: createDialog.isFolder ? i18n("Folder name...") : i18n("File name...")
@@ -194,7 +195,7 @@ Popup {
                 spacing: Theme.spacingS
                 layoutDirection: Qt.RightToLeft
 
-                DankButton {
+                DButton {
                     text: i18n("Create")
                     buttonHeight: 28
                     backgroundColor: Theme.primary
@@ -202,7 +203,7 @@ Popup {
                     onClicked: createDialog.performCreate()
                 }
 
-                DankButton {
+                DButton {
                     text: i18n("Cancel")
                     buttonHeight: 28
                     backgroundColor: Theme.surfaceContainerHigh
