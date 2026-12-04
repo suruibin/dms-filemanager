@@ -68,6 +68,9 @@ DesktopPluginComponent {
     property int cellSize: pluginData.cellSize ?? 78
     readonly property double sizeScale: cellSize / 84.0
     readonly property string sortBy: pluginData.sortBy ?? "type"
+    // FolderListModel re-sorts internally without emitting countChanged,
+    // so the filtered copy must be rebuilt when the sort field changes.
+    onSortByChanged: Qt.callLater(updateFilteredModel)
     readonly property string viewMode: pluginData.viewMode ?? "grid"
     readonly property string headerPosition: pluginData.headerPosition ?? "bottom"
     property bool showHeader: pluginData.showHeader ?? true
@@ -229,6 +232,20 @@ DesktopPluginComponent {
 
     // Resolved Folder Settings & URL
     property string folderType: pluginData.folderType ?? "home"
+    // Aggregated trash contents (home trash + every mounted volume's trash).
+    // gio trash writes to the volume's own trash, so reading only the home
+    // trash hid files deleted from other mounts (e.g. /projects).
+    property var _trashEntries: []
+    property bool _trashReloadQueued: false
+    onFolderTypeChanged: {
+        if (folderType === "trash") reloadTrash();
+    }
+    // Empty-state check that works for the aggregated trash view too:
+    // folderModel still points at the home trash, which can be empty while
+    // other volumes' trash is not.
+    readonly property bool _folderIsEmpty: root.folderType === "trash"
+        ? root._trashEntries.length === 0
+        : folderModel.count === 0
     property string customFolderPath: pluginData.customFolderPath ?? ""
     // Set to true when browsing a mounted drive partition (from driveListPopup)
     property bool _isOnDrive: false
@@ -797,41 +814,32 @@ DesktopPluginComponent {
         return "'" + String(s).replace(/'/g, "'\\''") + "'";
     }
 
-    // Restore a file from trash back to its original location
+    // Restore a file from trash back to its original location. trash.py
+    // resolves each entry's own .trashinfo, including per-volume trashes whose
+    // Path= is relative to the mount point.
     function restoreFromTrash(filePath) {
         var paths = root.selectedFilePaths.length > 0
             ? root.selectedFilePaths.slice()
             : [filePath];
         if (paths.indexOf(filePath) === -1)
             paths.push(filePath);
+        const scriptPath = decodeURIComponent(root._cleanPath(Qt.resolvedUrl("trash.py")));
         for (var ri = 0; ri < paths.length; ri++) {
-            var p = paths[ri];
+            let p = paths[ri];
             if (!p || p.startsWith("stack://")) continue;
-            var clean = root._cleanPath(p);
-            Proc.runCommand("restoreTrash-" + Math.random(), ["sh", "-c",
-                "info=\"$HOME/.local/share/Trash/info/$(basename " + _shellQuote(clean) + ").trashinfo\";\n" +
-                'orig=$(sed -n \'s/^Path=//p\' "$info" 2>/dev/null);\n' +
-                'if [ -z "$orig" ]; then echo "NOINFO"; exit 2; fi;\n' +
-                // trashinfo Path= is URI-encoded (gio writes %20 for spaces);
-                // decode before use or restored files end up named "New%20Document.txt"
-                'dec=$(python3 -c "import sys,urllib.parse;sys.stdout.write(urllib.parse.unquote(sys.argv[1]))" "$orig" 2>/dev/null);\n' +
-                'if [ -n "$dec" ]; then orig="$dec"; fi;\n' +
-                'if [ -e "$orig" ]; then echo "CONFLICT:$orig"; exit 1; fi;\n' +
-                "mkdir -p \"$(dirname \"$orig\")\" && mv " + _shellQuote(clean) + " \"$orig\" && rm -f \"$info\" &&\n" +
-                'echo "OK:$orig"'
-            ], function(out, code) {
-                if (code === 0 && out) {
-                    var line = String(out).trim();
-                    if (line.startsWith("OK:")) {
+            let clean = root._cleanPath(p);
+            Proc.runCommand("restoreTrash-" + Math.random(), ["python3", scriptPath, "restore", clean],
+                function(out, code) {
+                    var line = String(out || "").trim();
+                    if (code === 0 && line.startsWith("OK:")) {
                         ToastService.showToast(i18n("Restored to %1").arg(line.substring(3)), ToastService.levelInfo);
-                        root.refreshCurrentFolder();
+                    } else if (line.startsWith("CONFLICT:")) {
+                        ToastService.showToast(i18n("Cannot restore — file already exists at original location"), ToastService.levelError);
+                    } else {
+                        ToastService.showToast(i18n("Cannot restore — trash info not found"), ToastService.levelError);
                     }
-                } else if (code === 1) {
-                    ToastService.showToast(i18n("Cannot restore — file already exists at original location"), ToastService.levelError);
-                } else {
-                    ToastService.showToast(i18n("Cannot restore — trash info not found"), ToastService.levelError);
-                }
-            }, 0, Proc.noTimeout);
+                    root.refreshCurrentFolder();
+                }, 0, Proc.noTimeout);
         }
     }
 
@@ -842,30 +850,50 @@ DesktopPluginComponent {
             : [filePath];
         if (paths.indexOf(filePath) === -1)
             paths.push(filePath);
+        const scriptPath = decodeURIComponent(root._cleanPath(Qt.resolvedUrl("trash.py")));
         for (var ri = 0; ri < paths.length; ri++) {
-            var p = paths[ri];
+            let p = paths[ri];
             if (!p || p.startsWith("stack://")) continue;
-            var clean = root._cleanPath(p);
-            Proc.runCommand("permDelete-" + Math.random(), ["sh", "-c",
-                "rm -rf " + _shellQuote(clean) + " && " +
-                "rm -f \"$HOME/.local/share/Trash/info/$(basename " + _shellQuote(clean) + ").trashinfo\"" + " && echo OK"
-            ], function(out, code) {
-                if (code === 0) {
-                    ToastService.showToast(i18n("Permanently deleted"), ToastService.levelInfo);
+            let clean = root._cleanPath(p);
+            Proc.runCommand("permDelete-" + Math.random(), ["python3", scriptPath, "delete", clean],
+                function(out, code) {
+                    if (code === 0) {
+                        ToastService.showToast(i18n("Permanently deleted"), ToastService.levelInfo);
+                    } else {
+                        ToastService.showToast(i18n("Delete failed"), ToastService.levelError);
+                    }
                     root.refreshCurrentFolder();
-                } else {
-                    ToastService.showToast(i18n("Delete failed"), ToastService.levelError);
-                }
-            }, 0, Proc.noTimeout);
+                }, 0, Proc.noTimeout);
         }
     }
 
     // Refresh the current folder view
     function refreshCurrentFolder() {
+        if (root.folderType === "trash") {
+            root.reloadTrash();
+            return;
+        }
         var url = root.targetFolderUrl;
         if (url) {
-            folderModel.folder = Qt.resolvedUrl(url);
+            // Assigning the same URL is a no-op for FolderListModel, so force
+            // a real reload — otherwise trashed/renamed files stay visible.
+            folderModel.folder = "";
+            Qt.callLater(() => {
+                // Skip if the user navigated elsewhere in the meantime.
+                if (root._cleanPath(String(root.targetFolderUrl)) === root._cleanPath(String(url)))
+                    folderModel.folder = Qt.resolvedUrl(url);
+            });
         }
+    }
+
+    // Re-read the aggregated trash listing (home + per-volume trashes).
+    function reloadTrash() {
+        if (root.folderType !== "trash") return;
+        if (trashListProc.running) {
+            root._trashReloadQueued = true;
+            return;
+        }
+        trashListProc.running = true;
     }
 
     function dragMimeData(filePath) {
@@ -1464,6 +1492,8 @@ DesktopPluginComponent {
         buildFolderDropdownModel();
         _applyPluginLanguage(pluginLanguage);
         _restartIdleTimer();
+        if (root.folderType === "trash")
+            root.reloadTrash();
         // Kick off initial lsblk scan and gvfs mount scan
         Qt.callLater(function() {
             lsblkProc.running = true;
@@ -1496,7 +1526,8 @@ DesktopPluginComponent {
     function updateFilteredModel() {
         _modelEntryCache = null;
         filteredModel.clear();
-        if (folderModel.status !== FolderListModel.Ready) return;
+        const trashView = root.folderType === "trash";
+        if (!trashView && folderModel.status !== FolderListModel.Ready) return;
         
         const pattern = root.searchPattern.toLowerCase();
         let pinnedDirs = [];
@@ -1538,13 +1569,26 @@ DesktopPluginComponent {
             console.error("Error loading stacks: " + e);
         }
 
-        for (let i = 0; i < folderModel.count; i++) {
+        const sourceCount = trashView ? root._trashEntries.length : folderModel.count;
+        for (let i = 0; i < sourceCount; i++) {
             try {
-                const fName = folderModel.get(i, "fileName");
-                const fPath = folderModel.get(i, "filePath");
-                const fIsDir = folderModel.get(i, "fileIsDir");
-                const fModified = folderModel.get(i, "fileModified");
-                const fSize = folderModel.get(i, "fileSize") || 0;
+                let fName, fPath, fIsDir, fModified, fSize;
+                if (trashView) {
+                    // Aggregated listing: entries carry plain filesystem paths
+                    // from any volume's trash directory.
+                    const entry = root._trashEntries[i];
+                    fName = entry.name;
+                    fPath = entry.path;
+                    fIsDir = entry.isDir;
+                    fModified = new Date(entry.mtime * 1000);
+                    fSize = entry.size || 0;
+                } else {
+                    fName = folderModel.get(i, "fileName");
+                    fPath = folderModel.get(i, "filePath");
+                    fIsDir = folderModel.get(i, "fileIsDir");
+                    fModified = folderModel.get(i, "fileModified");
+                    fSize = folderModel.get(i, "fileSize") || 0;
+                }
                 
                 if (fName === undefined || fName === null || fPath === undefined || fPath === null) {
                     continue;
@@ -1601,7 +1645,7 @@ DesktopPluginComponent {
                     fileIsDir: !!fIsDir,
                     itemType: itemType,
                     iconName: iconName,
-                    iconColor: iconColor,
+                    iconColor: String(iconColor),
                     fileModified: fModified,
                     fileSize: fSize,
                     isEmpty: isEmpty,
@@ -1671,7 +1715,7 @@ DesktopPluginComponent {
                 displayBaseName: s.name,
                 itemType: "dir",
                 iconName: "layers",
-                iconColor: Theme.primary,
+                iconColor: String(Theme.primary),
                 isEmpty: false,
                 appName: "",
                 appIcon: "",
@@ -1688,6 +1732,15 @@ DesktopPluginComponent {
                 unpinnedStacks.push(stackItem);
             }
         }
+
+        // Sort each section ourselves instead of trusting FolderListModel's
+        // order: its re-sort happens asynchronously and emits no signal, so the
+        // filtered copy could be built from a half-sorted snapshot.
+        pinnedDirs.sort(root.compareEntries);
+        pinnedFiles.sort(root.compareEntries);
+        unpinnedDirs.sort(root.compareEntries);
+        unpinnedFiles.sort(root.compareEntries);
+
 
         // 1. Pinned Stacks
         pinnedStacks.forEach(function(item) {
@@ -2227,6 +2280,56 @@ DesktopPluginComponent {
     function isImage(fileName) {
         const ext = fileName.split('.').pop().toLowerCase();
         return ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp"].indexOf(ext) !== -1;
+    }
+
+    // Semantic type grouping used by "Sort by Type". Qt only groups by raw
+    // extension, which splits related files (e.g. .jpg vs .png). Group by the
+    // category shown in the UI instead, then fall back to the name.
+    function typeCategoryRank(fileName, isDir) {
+        if (isDir) return 0;
+        const name = String(fileName).toLowerCase();
+        const dot = name.lastIndexOf(".");
+        const ext = dot > 0 ? name.substring(dot + 1) : "";
+        if (["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "avif", "heic"].indexOf(ext) !== -1) return 1;
+        if (["mp4", "mkv", "avi", "mov", "webm", "flv", "m4v", "wmv", "mpg", "mpeg"].indexOf(ext) !== -1) return 2;
+        if (["mp3", "wav", "ogg", "flac", "m4a", "aac", "wma", "opus"].indexOf(ext) !== -1) return 3;
+        if (["pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "epub"].indexOf(ext) !== -1) return 4;
+        if (["zip", "tar", "gz", "bz2", "xz", "rar", "7z", "zst", "lz4", "iso"].indexOf(ext) !== -1) return 5;
+        if (["sh", "bash", "zsh", "py", "js", "mjs", "ts", "tsx", "jsx", "rs", "go", "c", "h", "cpp", "hpp", "cc", "java", "kt", "swift", "rb", "php", "lua", "pl", "json", "xml", "yaml", "yml", "toml", "ini", "conf", "cfg", "html", "htm", "css", "scss", "sql", "vue", "svelte"].indexOf(ext) !== -1) return 6;
+        if (["desktop", "appimage", "exe", "msi", "deb", "rpm", "pkg", "apk"].indexOf(ext) !== -1) return 7;
+        return 8;
+    }
+
+    function compareByTypeThenName(a, b) {
+        const ra = root.typeCategoryRank(a.fileName, a.fileIsDir);
+        const rb = root.typeCategoryRank(b.fileName, b.fileIsDir);
+        if (ra !== rb) return ra - rb;
+        return root.compareByName(a, b);
+    }
+
+    function compareByName(a, b) {
+        return String(a.fileName).localeCompare(String(b.fileName), undefined, { numeric: true, sensitivity: "base" });
+    }
+
+    function compareEntries(a, b) {
+        switch (root.sortBy) {
+            case "name":
+                return root.compareByName(a, b);
+            case "time": {
+                const ta = a.fileModified ? new Date(a.fileModified).getTime() : 0;
+                const tb = b.fileModified ? new Date(b.fileModified).getTime() : 0;
+                if (ta !== tb) return tb - ta;
+                return root.compareByName(a, b);
+            }
+            case "size": {
+                const sa = a.fileSize || 0;
+                const sb = b.fileSize || 0;
+                if (sa !== sb) return sb - sa;
+                return root.compareByName(a, b);
+            }
+            default:
+                return root.compareByTypeThenName(a, b);
+        }
     }
 
     function getItemType(fileName, isDir) {
@@ -3733,6 +3836,8 @@ DesktopPluginComponent {
                     showDirsFirst: true
                     showHidden: root.showHidden
                     sortField: root.folderSortField
+                    // Ignore case so "Daily" and "dsh-desktop" sort as "d-a" < "d-s"
+                    sortCaseSensitive: false
                 }
 
                 GridView {
@@ -3916,11 +4021,12 @@ DesktopPluginComponent {
                 Column {
                     anchors.centerIn: parent
                     spacing: Theme.spacingM
-                    visible: filteredModel.count === 0 && folderModel.status === FolderListModel.Ready
+                    visible: filteredModel.count === 0
+                        && (root.folderType === "trash" || folderModel.status === FolderListModel.Ready)
                     width: parent.width * 0.8
 
                     DankIcon {
-                        name: folderModel.count === 0 ? "folder_open" : "search_off"
+                        name: root._folderIsEmpty ? "folder_open" : "search_off"
                         size: 48
                         color: Theme.surfaceText
                         opacity: 0.25
@@ -3928,7 +4034,7 @@ DesktopPluginComponent {
                     }
 
                     StyledText {
-                        text: folderModel.count === 0 
+                        text: root._folderIsEmpty
                             ? root.folderDisplayName + " " + i18n("is empty") 
                             : i18n("No search results found")
                         font.pixelSize: Theme.fontSizeSmall
@@ -5023,12 +5129,13 @@ DesktopPluginComponent {
                         onClicked: {
                             root.showInlineToast(i18n("Emptying trash…"), false);
                             Proc.runCommand("emptyTrash-" + Math.random(),
-                                ["gio", "trash", "--empty"], (out, code) => {
+                                ["python3", decodeURIComponent(root._cleanPath(Qt.resolvedUrl("trash.py"))), "empty"],
+                                (out, code) => {
                                 if (code !== 0)
                                     root.showInlineToast(i18n("Failed to empty trash") + (out && out.trim() ? ": " + out.trim() : ""), true);
                                 else
                                     root.showInlineToast(i18n("Trash emptied"), false);
-                                folderModel.folder = Qt.resolvedUrl(root.targetFolderUrl);
+                                root.refreshCurrentFolder();
                             }, 0, Proc.noTimeout);
                             emptyTrashConfirm.close();
                         }
@@ -5046,6 +5153,7 @@ DesktopPluginComponent {
         }
     }
 }
+
 
     // In-plugin folder picker for the idle slideshow.
     // Qt's native FolderDialog needs a real toplevel window and never opens from
@@ -5152,6 +5260,7 @@ DesktopPluginComponent {
                     showHidden: false
                     showDirsFirst: true
                     sortField: FolderListModel.Name
+                    sortCaseSensitive: false
                 }
                 delegate: Rectangle {
                     width: slideshowPickView.width
@@ -5917,35 +6026,50 @@ DesktopPluginComponent {
     // Some compositors (niri forks) never emit per-seat ext-idle-notify events,
     // so user activity is tracked by reading evdev directly. The helper prints
     // "A" at most once per second when input is detected.
+    // Hotplugged devices (e.g. Bluetooth headsets) become permanently readable
+    // once removed; such dead fds are closed and dropped, otherwise the loop
+    // spins at 100% CPU. If no device is left, "NODEV" switches to the fallback.
     Process {
         id: activityProc
         running: root.slideshowEnabled && root.slideshowPath !== "" && !root._idleWatcherUnavailable
         command: ["python3", "-u", "-c",
             "import glob, os, select, sys, time\n" +
-            "fds = []\n" +
+            "devs = {}\n" +
             "for p in glob.glob('/dev/input/event*'):\n" +
             "    try:\n" +
-            "        fds.append(os.open(p, os.O_RDONLY | os.O_NONBLOCK))\n" +
+            "        devs[os.open(p, os.O_RDONLY | os.O_NONBLOCK)] = p\n" +
             "    except OSError:\n" +
             "        pass\n" +
-            "if not fds:\n" +
+            "if not devs:\n" +
             "    print('NODEV', flush=True)\n" +
             "    sys.exit(0)\n" +
             "print('READY', flush=True)\n" +
             "last = 0.0\n" +
-            "while True:\n" +
-            "    r, _, _ = select.select(fds, [], [], 1.0)\n" +
+            "while devs:\n" +
+            "    r, _, _ = select.select(list(devs), [], [], 1.0)\n" +
             "    if not r:\n" +
             "        continue\n" +
             "    for f in r:\n" +
             "        try:\n" +
-            "            os.read(f, 65536)\n" +
+            "            dead = os.read(f, 65536) == b''\n" +
+            "        except BlockingIOError:\n" +
+            "            dead = False\n" +
             "        except OSError:\n" +
-            "            pass\n" +
+            "            dead = True\n" +
+            "        if dead:\n" +
+            "            try:\n" +
+            "                os.close(f)\n" +
+            "            except OSError:\n" +
+            "                pass\n" +
+            "            devs.pop(f, None)\n" +
+            "    if not devs:\n" +
+            "        break\n" +
             "    now = time.monotonic()\n" +
             "    if now - last >= 1.0:\n" +
             "        last = now\n" +
-            "        print('A', flush=True)\n"
+            "        print('A', flush=True)\n" +
+            "if not devs:\n" +
+            "    print('NODEV', flush=True)\n"
         ]
         stdout: SplitParser {
             onRead: line => {
@@ -6112,6 +6236,32 @@ DesktopPluginComponent {
         }
     }
 
+    // Aggregated trash listing: home trash plus every mounted volume's own
+    // trash directory (see trash.py). Runs only while the Trash view is open.
+    Process {
+        id: trashListProc
+        command: ["python3", decodeURIComponent(root._cleanPath(Qt.resolvedUrl("trash.py"))), "list"]
+        stdout: StdioCollector { id: trashListOut }
+        stderr: StdioCollector { id: trashListErr }
+        onExited: function(exitCode, exitStatus) {
+            if (exitCode === 0) {
+                try {
+                    root._trashEntries = JSON.parse(trashListOut.text || "[]");
+                } catch (e) {
+                    root._trashEntries = [];
+                }
+            } else {
+                root._trashEntries = [];
+            }
+            if (root.folderType === "trash")
+                root.updateFilteredModel();
+            if (root._trashReloadQueued) {
+                root._trashReloadQueued = false;
+                root.reloadTrash();
+            }
+        }
+    }
+
     // gio trash runner — reports failures as toast, escalates permission
     // errors to a polkit-elevated permanent delete
     Process {
@@ -6122,8 +6272,12 @@ DesktopPluginComponent {
             const paths = root._pendingTrashPaths;
             root._pendingTrashPaths = [];
             if (exitCode === 0 || paths.length === 0) {
-                if (exitCode === 0 && paths.length >= 10)
-                    ToastService.showToast(i18n("Deleted %1 items").arg(paths.length), ToastService.levelInfo);
+                if (exitCode === 0) {
+                    if (paths.length >= 10)
+                        ToastService.showToast(i18n("Deleted %1 items").arg(paths.length), ToastService.levelInfo);
+                    // Drop the trashed entries from the current view.
+                    root.refreshCurrentFolder();
+                }
                 return;
             }
             var err = trashErrCollector.text.trim();

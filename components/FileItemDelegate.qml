@@ -94,7 +94,30 @@ Item {
         onTriggered: delegate.isLaunching = false
     }
 
-    // ── Drag removed — use Ctrl+C/V instead ───────────────────────────────────
+    // ── Drag out to other windows (desktop / file managers / apps) ────────────
+    // Drag.Automatic starts a platform (Wayland) drag carrying the
+    // text/uri-list payload produced by dmsFileManager.dragMimeData(). The
+    // drag target is a hidden 1x1 proxy, so the delegate itself never moves
+    // inside its view while the pointer drags the file elsewhere.
+    readonly property bool _dragEnabled: !!delegate.dmsFileManager
+        && !delegate.filePath.startsWith("stack://")
+        && delegate.dmsFileManager.folderType !== "trash"
+
+    Item {
+        id: dragProxy
+        width: 1
+        height: 1
+        visible: false
+        Drag.active: ma.drag.active && delegate._dragEnabled
+        Drag.dragType: Drag.Automatic
+        Drag.source: delegate
+        Drag.hotSpot: Qt.point(delegate.width / 2, delegate.height / 2)
+        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+        Drag.mimeData: delegate._dragEnabled
+            ? delegate.dmsFileManager.dragMimeData(delegate.filePath)
+            : ({})
+        Drag.onActiveChanged: console.log("DRAGDBG active=" + Drag.active + " path=" + delegate.filePath)
+    }
 
 
     // ── Background & interaction ────────────────────────────────────────────────
@@ -298,6 +321,14 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            // Start an external drag once the pointer moves past a small
+            // threshold; Qt suppresses the click in that case, so selection
+            // and drag-out don't fight each other.
+            drag.target: delegate._dragEnabled ? dragProxy : null
+            drag.threshold: 12
+            drag.smoothed: false
+            onPressed: console.log("DRAGDBG pressed enabled=" + delegate._dragEnabled + " path=" + delegate.filePath)
+            onReleased: console.log("DRAGDBG released dragActive=" + ma.drag.active)
 
             onClicked: mouse => {
                 var fv = delegate.dmsFileManager; if (!fv) return;
